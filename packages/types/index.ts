@@ -130,6 +130,10 @@ export * from "./safetyPriority";
 
 export * from "./shortHaul";
 
+// ── Asset map: trailer bindings, custody, cargo, confidence ─────────────
+
+export * from "./assetMap";
+
 // ── CRM (internal sales tooling) ─────────────────────────────────────────
 
 export * from "./crm";
