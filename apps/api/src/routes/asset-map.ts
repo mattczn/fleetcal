@@ -94,6 +94,42 @@ export interface AssetMapTrailerRow {
   /** Saved location the trailer is sitting in, if any. */
   yard: string | null;
   metresToExpected: number | null;
+  /** Everything this trailer has carried recently, is carrying, and is
+   *  booked to carry — the trailer-side equivalent of tapping a truck
+   *  in FleetCal Go. */
+  loads: AssetMapLoadRef[];
+}
+
+/** One load in a trailer's or truck's timeline. `phase` is relative to
+ *  now, so the panel can show previous / current / upcoming the way
+ *  FleetCal Go's asset map does. */
+export interface AssetMapLoadRef {
+  loadId: string;
+  loadNum: string | null;
+  broker: string | null;
+  title: string | null;
+  start: string;
+  end: string;
+  phase: "previous" | "current" | "upcoming";
+  truckId: number | null;
+  truckName: string | null;
+  /** Server-cached road geometry for drawing the route, when warmed. */
+  routePolyline: string | null;
+}
+
+export interface AssetMapTruckRow {
+  assetId: number;
+  name: string;
+  color: string | null;
+  lat: number | null;
+  lon: number | null;
+  locatedAt: string | null;
+  address: string | null;
+  /** Trailer this truck is believed to have, with how sure. */
+  trailerId: number | null;
+  trailerLabel: string | null;
+  trailerConfidence: Confidence | null;
+  loads: AssetMapLoadRef[];
 }
 
 export interface AssetMapUnrecordedRow {
@@ -122,18 +158,18 @@ assetMap.get("/", async (c) => {
   const from = toLocal(new Date(Date.now() - 60 * 864e5).toISOString(), tz)!;
   const to = toLocal(new Date(Date.now() + 30 * 864e5).toISOString(), tz)!;
 
-  type LegRow = { id: string; load_id: string | null; leg_index: number | null; trailer_id: number | null; asset_id: number | null; start: string; end: string; status: string | null; title: string | null };
+  type LegRow = { id: string; load_id: string | null; leg_index: number | null; trailer_id: number | null; asset_id: number | null; start: string; end: string; status: string | null; title: string | null; route_polyline: string | null };
   type TrailerRow = { id: number; name: string; trailer_number: string | null; motive_vehicle_id: string | null; manual_asset_id: number | null; active_to: string | null };
-  type AssetRow = { id: number; name: string; hidden: boolean | null; active_to: string | null };
+  type AssetRow = { id: number; name: string; color: string | null; hidden: boolean | null; active_to: string | null };
 
   let legs: LegRow[], trailers: TrailerRow[], assets: AssetRow[], yards: Array<{ name: string; lat: number | null; lng: number | null }>;
   try {
     [legs, trailers, assets, yards] = await Promise.all([
-      pageAll<LegRow>("events", "id,load_id,leg_index,trailer_id,asset_id,start,end,status,title", orgId,
+      pageAll<LegRow>("events", "id,load_id,leg_index,trailer_id,asset_id,start,end,status,title,route_polyline", orgId,
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         (q: any) => q.is("deleted_at", null).eq("event_kind", "revenue").gte("start", from).lte("start", to)),
       pageAll<TrailerRow>("trailers", "id,name,trailer_number,motive_vehicle_id,manual_asset_id,active_to", orgId, (q) => q),
-      pageAll<AssetRow>("assets", "id,name,hidden,active_to", orgId, (q) => q),
+      pageAll<AssetRow>("assets", "id,name,color,hidden,active_to", orgId, (q) => q),
       pageAll<{ name: string; lat: number | null; lng: number | null }>("saved_locations", "name,lat,lng", orgId, (q) => q),
     ]);
   } catch (err) {
@@ -233,6 +269,55 @@ assetMap.get("/", async (c) => {
     }
   }
 
+  /** Collapse a set of legs into per-load timeline entries. A relay
+   *  load has several legs; the panel wants one row per LOAD with the
+   *  truck that is (or was) on it at the relevant moment. */
+  const toLoadRefs = (ls: LegRow[], limit = 6): AssetMapLoadRef[] => {
+    const byLoad = new Map<string, LegRow[]>();
+    for (const l of ls) {
+      if (!l.load_id) continue;
+      const a = byLoad.get(l.load_id) ?? []; a.push(l); byLoad.set(l.load_id, a);
+    }
+    const refs: AssetMapLoadRef[] = [];
+    for (const [lid, group] of byLoad) {
+      group.sort((a, b) => ((a.leg_index ?? 0) - (b.leg_index ?? 0)) || a.start.localeCompare(b.start));
+      const start = group[0].start;
+      const end = group.reduce((m, g) => (g.end > m ? g.end : m), group[0].end);
+      const live = group.find(g => g.start <= now && now <= g.end);
+      const phase: AssetMapLoadRef["phase"] =
+        live || (start <= now && now <= end) ? "current" : end < now ? "previous" : "upcoming";
+      const leg = live ?? (phase === "previous" ? group[group.length - 1] : group[0]);
+      const load = loads.get(lid);
+      refs.push({
+        loadId: lid,
+        loadNum: load?.loadNum ?? null,
+        broker: load?.broker ?? null,
+        title: leg.title ?? null,
+        start, end, phase,
+        truckId: leg.asset_id,
+        truckName: leg.asset_id != null ? assetName.get(leg.asset_id) ?? null : null,
+        routePolyline: leg.route_polyline ?? null,
+      });
+    }
+    // current first, then the nearest upcoming, then the most recent past
+    const rank = { current: 0, upcoming: 1, previous: 2 } as const;
+    refs.sort((a, b) =>
+      (rank[a.phase] - rank[b.phase]) ||
+      (a.phase === "previous" ? b.end.localeCompare(a.end) : a.start.localeCompare(b.start)));
+    return refs.slice(0, limit);
+  };
+
+  const legsByTrailer = new Map<number, LegRow[]>();
+  for (const l of legs) {
+    if (l.trailer_id == null) continue;
+    const a = legsByTrailer.get(l.trailer_id) ?? []; a.push(l); legsByTrailer.set(l.trailer_id, a);
+  }
+  const legsByAsset = new Map<number, LegRow[]>();
+  for (const l of legs) {
+    if (l.asset_id == null) continue;
+    const a = legsByAsset.get(l.asset_id) ?? []; a.push(l); legsByAsset.set(l.asset_id, a);
+  }
+
   const rows: AssetMapTrailerRow[] = activeTrailers.map(t => {
     const bs = byTrailer.get(t.id) ?? [];
     const b = activeBinding(bs, now);
@@ -286,8 +371,42 @@ assetMap.get("/", async (c) => {
       fixAgeHours,
       yard,
       metresToExpected,
+      loads: toLoadRefs(legsByTrailer.get(t.id) ?? []),
     };
   });
+
+  // Trucks, so the map can be built from one response. Each carries
+  // the trailer the derivation gave it, read back off the trailer rows
+  // so the two sides of the map can never disagree about a pairing.
+  const trailerOfTruck = new Map<number, AssetMapTrailerRow>();
+  for (const r of rows) {
+    if (r.truckId == null) continue;
+    const cur = trailerOfTruck.get(r.truckId);
+    // A truck should hold one trailer; if the derivation offers two,
+    // the better-evidenced claim wins rather than an arbitrary one.
+    const rankOf = (c: Confidence) =>
+      ["confirmed", "verified", "expected", "inferred", "stale", "contested", "unknown"].indexOf(c);
+    if (!cur || rankOf(r.confidence) < rankOf(cur.confidence)) trailerOfTruck.set(r.truckId, r);
+  }
+  const trucks: AssetMapTruckRow[] = assets
+    .filter(a => !a.active_to && !a.hidden && !PLACEHOLDER.test(a.name))
+    .map(a => {
+      const v = lastV.get(a.id);
+      const tr = trailerOfTruck.get(a.id) ?? null;
+      return {
+        assetId: a.id,
+        name: a.name,
+        color: a.color ?? null,
+        lat: v?.lat ?? null,
+        lon: v?.lon ?? null,
+        locatedAt: v?.located_at ?? null,
+        address: v?.address ?? null,
+        trailerId: tr?.trailerId ?? null,
+        trailerLabel: tr ? (tr.trailerNumber || tr.name) : null,
+        trailerConfidence: tr?.confidence ?? null,
+        loads: toLoadRefs(legsByAsset.get(a.id) ?? []),
+      };
+    });
 
   // Freight staged with no trailer bound — the enforcement queue.
   const byLoad = new Map<string, LegRow[]>();
@@ -324,7 +443,7 @@ assetMap.get("/", async (c) => {
   }
   unrecorded.sort((a, b) => (a.stagedSince ?? "").localeCompare(b.stagedSince ?? ""));
 
-  return c.json({ now, tz, trailers: rows, unrecorded });
+  return c.json({ now, tz, trailers: rows, trucks, unrecorded });
 });
 
 export default assetMap;

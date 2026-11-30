@@ -238,6 +238,37 @@ export interface AssetMapTrailerRow {
   fixAgeHours: number | null;
   yard: string | null;
   metresToExpected: number | null;
+  /** What it has carried, is carrying, and is booked to carry. */
+  loads: AssetMapLoadRef[];
+}
+
+/** One load in a trailer's or truck's timeline, relative to now. */
+export interface AssetMapLoadRef {
+  loadId: string;
+  loadNum: string | null;
+  broker: string | null;
+  title: string | null;
+  start: string;
+  end: string;
+  phase: 'previous' | 'current' | 'upcoming';
+  truckId: number | null;
+  truckName: string | null;
+  /** Server-cached road geometry, when warmed. */
+  routePolyline: string | null;
+}
+
+export interface AssetMapTruckRow {
+  assetId: number;
+  name: string;
+  color: string | null;
+  lat: number | null;
+  lon: number | null;
+  locatedAt: string | null;
+  address: string | null;
+  trailerId: number | null;
+  trailerLabel: string | null;
+  trailerConfidence: AssetMapTrailerRow['confidence'] | null;
+  loads: AssetMapLoadRef[];
 }
 
 /** Freight parked between legs that no leg names a trailer for. The
@@ -263,6 +294,7 @@ export interface AssetMapResponse {
   now: string;
   tz: string;
   trailers: AssetMapTrailerRow[];
+  trucks: AssetMapTruckRow[];
   unrecorded: AssetMapUnrecordedRow[];
 }
 

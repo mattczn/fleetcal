@@ -12,14 +12,14 @@
 
 import DataLoader from '@/components/DataLoader';
 import RequireCap from '@/components/auth/RequireCap';
-import YardPlanningView from '@/components/assetmap/YardPlanningView';
+import AssetMapTabs from '@/components/assetmap/AssetMapTabs';
 import EventModal from '@/components/calendar/EventModal';
 
 export default function AssetMapPage() {
   return (
     <RequireCap cap="loads.view" module="trailers">
       <DataLoader />
-      <YardPlanningView />
+      <AssetMapTabs />
       <EventModal />
     </RequireCap>
   );
