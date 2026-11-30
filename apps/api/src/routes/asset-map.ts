@@ -98,6 +98,11 @@ export interface AssetMapTrailerRow {
 
 export interface AssetMapUnrecordedRow {
   loadId: string;
+  /** The leg that dropped the freight. Recording a trailer PATCHes
+   *  this event's trailer_id — the same field drivers fill, so the
+   *  correction lands in the canonical place and the binding forms
+   *  exactly as it would have from a driver report. */
+  legId: string;
   loadNum: string | null;
   broker: string | null;
   title: string | null;
@@ -306,6 +311,7 @@ assetMap.get("/", async (c) => {
     if (load?.podAt) continue;
     unrecorded.push({
       loadId,
+      legId: last.id,
       loadNum: load?.loadNum ?? null,
       broker: load?.broker ?? null,
       title: last.title ?? null,

@@ -215,6 +215,57 @@ export interface HosDutyEvent {
   created_at: string;
 }
 
+/** One trailer's derived state. See docs/asset-map-model.md. */
+export interface AssetMapTrailerRow {
+  trailerId: number;
+  name: string;
+  trailerNumber: string | null;
+  cargo: 'empty' | 'loaded_rolling' | 'loaded_staged' | 'loaded_overdue' | 'unknown';
+  /** How much to trust `truckId`. `expected` means the load says so and
+   *  nothing has checked it; `stale` is the same claim gone old, which
+   *  backtests ~58% accurate against 84% for a fresh one. */
+  confidence: 'confirmed' | 'verified' | 'expected' | 'stale' | 'contested' | 'inferred' | 'unknown';
+  truckId: number | null;
+  truckName: string | null;
+  loadId: string | null;
+  loadNum: string | null;
+  broker: string | null;
+  stagedAt: string | null;
+  stagedSince: string | null;
+  lat: number | null;
+  lon: number | null;
+  address: string | null;
+  fixAgeHours: number | null;
+  yard: string | null;
+  metresToExpected: number | null;
+}
+
+/** Freight parked between legs that no leg names a trailer for. The
+ *  work queue behind the driver-app reporting push — every row is a
+ *  trailer somebody should have recorded. */
+export interface AssetMapUnrecordedRow {
+  loadId: string;
+  /** The leg that dropped it — PATCH this event's trailerId to record. */
+  legId: string;
+  loadNum: string | null;
+  broker: string | null;
+  title: string | null;
+  stagedAt: string | null;
+  stagedSince: string | null;
+  droppedBy: string | null;
+  collectedBy: string | null;
+  overdue: boolean;
+}
+
+export interface AssetMapResponse {
+  /** Server's "now" as a naive local string, so the client measures
+   *  dwell against the same clock the derivation used. */
+  now: string;
+  tz: string;
+  trailers: AssetMapTrailerRow[];
+  unrecorded: AssetMapUnrecordedRow[];
+}
+
 export interface HosAssetDriver {
   assetId: number;
   assetName: string;
@@ -1298,6 +1349,13 @@ class RailwayClient {
   }
 
   listTrailers()                             { return this.req<ListTrailersResponse>('GET', '/v1/trailers'); }
+  /** Derived asset map: per-trailer load binding, cargo state, custody
+   *  and confidence, plus the staged-freight-with-no-trailer queue.
+   *  All rules live server-side (see docs/asset-map-model.md) so this
+   *  client and any future mobile one cannot drift on them. */
+  getAssetMap(tz?: string) {
+    return this.req<AssetMapResponse>('GET', `/v1/asset-map${tz ? `?tz=${encodeURIComponent(tz)}` : ''}`);
+  }
   createTrailer(body: CreateTrailerRequest)  { return this.req<CreateTrailerResponse>('POST', '/v1/trailers', body); }
   updateTrailer(id: number, body: UpdateTrailerRequest) {
     return this.req<UpdateTrailerResponse>('PATCH', `/v1/trailers/${id}`, body);
