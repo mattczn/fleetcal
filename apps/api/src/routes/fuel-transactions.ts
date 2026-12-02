@@ -219,6 +219,23 @@ fuelTxApiKey.post("/inbound-email", requireApiKey("fuel.ingest"), async (c) => {
   // here are non-fatal — the dropdown in the detail panel lets the
   // dispatcher classify the row manually.
   const tx = parsed.transaction;
+
+  // A fleet-card purchase the Mudflap API has already brought in is a
+  // duplicate as an email ("CURZON TRUCKING LLC", no truck) — keep the API
+  // copy only. The sync retires email copies that arrive first.
+  const { data: apiCopy } = await supabase
+    .from("fuel_transactions")
+    .select("id")
+    .eq("org_id", orgId)
+    .eq("provider", "mudflap_api")
+    .eq("provider_transaction_id", tx.providerTransactionId)
+    .is("deleted_at", null)
+    .maybeSingle();
+  if (apiCopy) {
+    const res: InboundFuelEmailResponse = { ok: true, result: "duplicate", transactionId: (apiCopy as { id: string }).id };
+    return c.json(res, 200);
+  }
+
   const resolved = await resolveDriverAndAsset(orgId, tx.driverName ?? null, tx.matchedTruck ?? null);
 
   // Upsert with ON CONFLICT — duplicate transactionId is a 200 not a 409

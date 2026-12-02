@@ -31,7 +31,11 @@ import {
 } from "../lib/mudflapCarriersSync.js";
 
 const DEFAULT_ORG_ID = "org_3Ck09w6LuEjiX4WgxJEPyiyjuXN"; // Curzon Trucking prod
-const WINDOW_DAYS = Number(process.env.MUDFLAP_SYNC_WINDOW_DAYS ?? 3);
+// The API only returns posted purchases, filtered by purchase date, and
+// Mudflap posts some 3–4+ days after the swipe: a 3-day window lost 13
+// of them ($7.5K) in Oct–Nov 2026. Re-fetching is free (inserts skip ids
+// already stored), so look back well past the slowest posting.
+const WINDOW_DAYS = Number(process.env.MUDFLAP_SYNC_WINDOW_DAYS ?? 10);
 
 export interface MudflapSyncSweepResult {
   /** True when the sweep no-opped (no Carriers API token configured). */

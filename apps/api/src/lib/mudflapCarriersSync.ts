@@ -265,6 +265,57 @@ export interface MudflapSyncResult {
   totalCharged: number;
   /** Reasons for failed rows, capped at 10 to avoid blowing the response. */
   failedSample: Array<{ providerTransactionId: string; error: string }>;
+  /** Email copies of these purchases set aside (see retireEmailCopies). */
+  retiredEmailCopies: number;
+}
+
+// ── Email copies ───────────────────────────────────────────────────────
+//
+// A fleet-card purchase also arrives as a Mudflap receipt email (driver
+// "CURZON TRUCKING LLC", no truck) with the same transaction id, usually
+// before the API posts it. Once the API copy exists the email copy is a
+// duplicate: soft-delete it, and hand any fuel-report match it holds to
+// the API copy so the purchase is counted once and stays matched.
+// (Personal-card purchases only ever come by email and are untouched.)
+export async function retireEmailCopies(orgId: string, transactionIds: string[]): Promise<number> {
+  let retired = 0;
+  for (let i = 0; i < transactionIds.length; i += 150) {
+    const chunk = transactionIds.slice(i, i + 150);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const db = supabase as any;
+    const { data: emails, error } = await db
+      .from("fuel_transactions")
+      .select("id, provider_transaction_id, fuel_report_id, match_status, match_confidence, matched_at, matched_by")
+      .eq("org_id", orgId).eq("provider", "mudflap").is("deleted_at", null)
+      .in("provider_transaction_id", chunk);
+    if (error) throw new Error(`email copies fetch: ${error.message}`);
+    if (!emails?.length) continue;
+    const { data: apis, error: aErr } = await db
+      .from("fuel_transactions")
+      .select("id, provider_transaction_id, fuel_report_id")
+      .eq("org_id", orgId).eq("provider", "mudflap_api").is("deleted_at", null)
+      .in("provider_transaction_id", emails.map((e: { provider_transaction_id: string }) => e.provider_transaction_id));
+    if (aErr) throw new Error(`api copies fetch: ${aErr.message}`);
+    const apiById = new Map<string, { id: string; fuel_report_id: string | null }>(
+      (apis ?? []).map((a: { id: string; provider_transaction_id: string; fuel_report_id: string | null }) => [a.provider_transaction_id, a]));
+    for (const e of emails) {
+      const api = apiById.get(e.provider_transaction_id);
+      if (!api) continue;
+      if (e.fuel_report_id && !api.fuel_report_id) {
+        await db.from("fuel_transactions").update({
+          fuel_report_id: e.fuel_report_id, match_status: e.match_status, match_confidence: e.match_confidence,
+          matched_at: e.matched_at, matched_by: e.matched_by,
+        }).eq("id", api.id).eq("org_id", orgId);
+        await db.from("fuel_reports").update({ transaction_id: api.id }).eq("id", e.fuel_report_id).eq("org_id", orgId);
+      }
+      const { error: dErr } = await db.from("fuel_transactions")
+        .update({ deleted_at: new Date().toISOString(), fuel_report_id: null })
+        .eq("id", e.id).eq("org_id", orgId);
+      if (dErr) throw new Error(`retire email copy: ${dErr.message}`);
+      retired++;
+    }
+  }
+  return retired;
 }
 
 // ── Main entry point ───────────────────────────────────────────────────
@@ -330,6 +381,8 @@ export async function syncMudflapCarriers(
     }
   }
 
+  const retiredEmailCopies = await retireEmailCopies(orgId, transactions.map((t) => t.transaction_id));
+
   return {
     fetched:      transactions.length,
     inserted,
@@ -338,5 +391,6 @@ export async function syncMudflapCarriers(
     assetLinked,
     totalCharged: Math.round(totalCharged * 100) / 100,
     failedSample,
+    retiredEmailCopies,
   };
 }
