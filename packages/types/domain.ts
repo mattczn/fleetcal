@@ -27,6 +27,34 @@ export interface InternalNote {
   at:     string;        // ISO timestamp the entry was posted
 }
 
+/**
+ * A dispatcher's note to payroll about ONE LEG.
+ *
+ * Distinct from InternalNote, which is the load-level dispatch thread.
+ * That thread is general chatter and lives on `loads.internal_notes`;
+ * routing it to payroll would bury the two sentences they need. This
+ * is its own channel, anchored to the leg so the note lands on the
+ * payroll row for the driver who actually ran it.
+ *
+ * Words only — no amount. Driver money lives in accessorials and
+ * payroll adjustments, and a third place to put it is a third place to
+ * pay it twice. A note that says "owed $150 for the reload" is the
+ * reason; payroll enters the adjustment.
+ */
+export interface LegPayrollNote {
+  id:         string;
+  /** The leg (events.id) this note is about. */
+  eventId:    string;
+  /** The leg's load, carried so a load's notes read in one query. */
+  loadId:     string | null;
+  text:       string;
+  /** Clerk user id of the author, stamped server-side. */
+  authorId:   string | null;
+  /** Display name at the time of writing. */
+  authorName: string | null;
+  createdAt:  string;
+}
+
 export type AccessorialCategory =
   | "detention"
   | "lumper"

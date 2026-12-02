@@ -2637,6 +2637,23 @@ loads.put("/:id/legs", requireCapability("loads.edit"), async (c) => {
         console.error("[PUT /v1/loads/:id/legs] re-point documents failed:", docErr);
         return c.json({ error: "document_repoint_failed", detail: docErr.message } satisfies ApiErrorResponse, 500);
       }
+      // Payroll notes follow the same rule, for the same reason. A
+      // dispatcher's "agreed to pay Luis an extra $150 on this leg" is
+      // about the work, not about which row happened to hold it when
+      // the relay was last re-tiled — and restructuring a relay is
+      // exactly when a note is most likely to exist. Orphaning one
+      // would silently cost a driver money, with nothing on screen to
+      // show a note was ever written.
+      const { error: noteErr } = await supabase
+        .from("leg_payroll_notes")
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        .update({ event_id: survivorId } as any)
+        .in("event_id", removedIds)
+        .eq("org_id", orgId);
+      if (noteErr) {
+        console.error("[PUT /v1/loads/:id/legs] re-point payroll notes failed:", noteErr);
+        return c.json({ error: "payroll_note_repoint_failed", detail: noteErr.message } satisfies ApiErrorResponse, 500);
+      }
     }
     const now = new Date().toISOString();
     const { error: delErr } = await supabase

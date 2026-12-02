@@ -4,7 +4,7 @@ import { useMemo, useState, useEffect, useLayoutEffect, useRef, useCallback, Fra
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { useOrganization, useUser } from '@clerk/nextjs';
-import { Users, ChevronDown, Loader2, AlertCircle, Check, Pencil, Plus, X, Trash2, CornerDownRight, Lock, Unlock, Download, RotateCcw, Info, Eye, History } from 'lucide-react';
+import { Users, ChevronDown, Loader2, AlertCircle, Check, Pencil, Plus, X, Trash2, CornerDownRight, Lock, Unlock, Download, RotateCcw, Info, Eye, History, MessageSquareText } from 'lucide-react';
 import Tooltip from '@/components/ui/Tooltip';
 import CopyChip from '@/components/ui/CopyChip';
 import DriversModal from '@/components/sidebar/DriversModal';
@@ -19,7 +19,7 @@ import {
 } from '@/lib/payrollSnapshot';
 import { useCalendarStore } from '@/store/useCalendarStore';
 import { railway } from '@/lib/railway';
-import type { LoadAuditEntry, LoadSummary, PayrollLineItem } from '@fleetcal/types';
+import type { LegPayrollNote, LoadAuditEntry, LoadSummary, PayrollLineItem } from '@fleetcal/types';
 import { legLabel } from '@fleetcal/types';
 import {
   PAY_BASIS_LABEL, autoPayFor, fmtPct, legRevenueOf, payMatchesPct, payPctOf,
@@ -27,6 +27,7 @@ import {
 import {
   PaySourceBadge, auditSubjectAsNext, buildAuditEntry, latestPaySource,
 } from '@/lib/auditEntry';
+import { useLegPayrollNotes, PayrollNoteList, PAYROLL_NOTE_COLOR } from './LegPayrollNotes';
 import DataLoader from '@/components/DataLoader';
 import AppShell from '@/components/nav/AppShell';
 import { PaySuggestionsContext, SuggestedPayChip, usePaySuggestionFor, usePaySuggestions } from './SuggestedPay';
@@ -956,7 +957,7 @@ interface DriverRow {
   loads: CalendarEvent[];
 }
 
-function DriverCard({ row, assets, drivers, orgId, weekStart, orgName, orgLogoUrl, weekLabel, sat, fri }: {
+function DriverCard({ row, assets, drivers, orgId, weekStart, orgName, orgLogoUrl, weekLabel, sat, fri, notesByEvent }: {
   row: DriverRow;
   assets: ReturnType<typeof useCalendarStore.getState>['assets'];
   drivers: ReturnType<typeof useCalendarStore.getState>['drivers'];
@@ -967,8 +968,14 @@ function DriverCard({ row, assets, drivers, orgId, weekStart, orgName, orgLogoUr
   weekLabel: string;
   sat: Date;
   fri: Date;
+  /** Payroll notes for the week's legs, keyed by event id. Fetched once
+   *  by PayrollView — a card per driver fetching its own would be one
+   *  identical request per card. */
+  notesByEvent: Map<string, LegPayrollNote[]>;
 }) {
   const openEditModal = useCalendarStore(s => s.openEditModal);
+  /** Which load row has its payroll-notes panel expanded. */
+  const [notesOpenLoadId, setNotesOpenLoadId] = useState<string | null>(null);
   const updateEvent   = useCalendarStore(s => s.updateEvent);
   const allEvents     = useCalendarStore(s => s.events);
   const { user }      = useUser();
@@ -1533,7 +1540,7 @@ function DriverCard({ row, assets, drivers, orgId, weekStart, orgName, orgLogoUr
               {['Date', 'Leg', 'Event Title', 'Load #', 'Miles', 'Load Value', 'Driver Pay'].map(h => (
                 <th key={h} className="px-4 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide" style={{ color: 'var(--gc-text-3)' }}>{h}</th>
               ))}
-              <th className="px-2 py-2.5 print:hidden" style={{ width: 44 }} />
+              <th className="px-2 py-2.5 print:hidden" style={{ width: 76 }} />
             </tr>
           </thead>
           <tbody>
@@ -1543,6 +1550,8 @@ function DriverCard({ row, assets, drivers, orgId, weekStart, orgName, orgLogoUr
               const isDeferOpen   = deferLoadId === load.id;
               const isDeferredIn  = load.deferredToWeek === weekStart; // came from another week
               const isUndoOpen    = undoDeferLoadId === load.id;
+              const legNotes      = notesByEvent.get(load.id) ?? [];
+              const isNotesOpen   = notesOpenLoadId === load.id;
               return (
                 <Fragment key={load.id}>
                   <tr
@@ -1644,8 +1653,39 @@ function DriverCard({ row, assets, drivers, orgId, weekStart, orgName, orgLogoUr
                         locked={isFinalized}
                       />
                     </td>
-                    {/* Defer / Undo icon */}
+                    {/* Payroll note + Defer/Undo icons */}
                     <td className="px-2 py-3 print:hidden">
+                      <div className="flex items-center gap-0.5">
+                      {/* Payroll notes. Only rendered when the leg has
+                          one — an empty bell on every row is noise, and
+                          notes are written on the load, not here. */}
+                      {legNotes.length > 0 && (
+                        <Tooltip content={
+                          <>{legNotes.length === 1 ? 'A payroll note' : `${legNotes.length} payroll notes`} from dispatch on this leg. Click to read.</>
+                        }>
+                          <button
+                            onClick={() => setNotesOpenLoadId(isNotesOpen ? null : load.id)}
+                            className="relative flex items-center justify-center w-7 h-7 rounded-full transition-colors"
+                            style={{
+                              color: PAYROLL_NOTE_COLOR,
+                              background: isNotesOpen ? `${PAYROLL_NOTE_COLOR}1f` : 'transparent',
+                            }}
+                            onMouseEnter={e => { e.currentTarget.style.background = `${PAYROLL_NOTE_COLOR}1f`; }}
+                            onMouseLeave={e => { e.currentTarget.style.background = isNotesOpen ? `${PAYROLL_NOTE_COLOR}1f` : 'transparent'; }}
+                          >
+                            <MessageSquareText size={13} />
+                            <span
+                              className="absolute -top-0.5 -right-0.5 flex items-center justify-center rounded-full font-bold"
+                              style={{
+                                minWidth: 14, height: 14, padding: '0 3px', fontSize: 9,
+                                background: PAYROLL_NOTE_COLOR, color: '#fff',
+                              }}
+                            >
+                              {legNotes.length}
+                            </span>
+                          </button>
+                        </Tooltip>
+                      )}
                       {isDeferredIn ? (
                         /* Deferred-in load: show undo button */
                         <Tooltip content={<>Undo defer — move this load&rsquo;s pay back to its <strong>original week</strong>. Removes the matched +/&minus; deferred adjustment pair.</>}>
@@ -1683,8 +1723,33 @@ function DriverCard({ row, assets, drivers, orgId, weekStart, orgName, orgLogoUr
                           </button>
                         </Tooltip>
                       )}
+                      </div>
                     </td>
                   </tr>
+
+                  {/* Payroll notes panel */}
+                  {isNotesOpen && (
+                    <tr style={{ borderBottom: '1px solid var(--gc-border-light)' }}>
+                      <td colSpan={8} style={{ padding: '10px 16px 12px', background: 'var(--gc-surface)' }}>
+                        <div style={{
+                          borderLeft: `3px solid ${PAYROLL_NOTE_COLOR}`,
+                          paddingLeft: 12,
+                        }}>
+                          <div style={{
+                            fontSize: 10, fontWeight: 700, textTransform: 'uppercase',
+                            letterSpacing: '0.05em', color: PAYROLL_NOTE_COLOR, marginBottom: 8,
+                          }}>
+                            From dispatch
+                          </div>
+                          {/* Read-only here. Notes are written and
+                              removed on the load, which is where the
+                              dispatcher who wrote one can see it in
+                              context. */}
+                          <PayrollNoteList notes={legNotes} />
+                        </div>
+                      </td>
+                    </tr>
+                  )}
 
                   {/* Undo defer confirm */}
                   {isUndoOpen && (
@@ -2133,6 +2198,19 @@ export default function PayrollView() {
 
   const { sat, fri } = weekOptions[weekIdx];
   const weekStart = sat.toISOString().split('T')[0];
+
+  // Payroll notes for the week's legs, keyed by event id — a payroll
+  // row IS a leg, so the badge is a map lookup.
+  //
+  // Padded two weeks each side rather than fetched for the exact week:
+  // a deferred load appears on a week its legs did not start in, and
+  // filtering on events.start alone would show its row with no badge
+  // while the note sat there unread. Extra notes are keyed by event id
+  // and simply never looked up.
+  const NOTE_PAD_DAYS = 14;
+  const notesFrom = addDays(sat, -NOTE_PAD_DAYS).toISOString().split('T')[0];
+  const notesTo   = addDays(fri,  NOTE_PAD_DAYS).toISOString().split('T')[0];
+  const { byEvent: notesByEvent } = useLegPayrollNotes(notesFrom, notesTo);
 
   // Extend loaded window if selected week isn't cached
   useEffect(() => {
@@ -2626,6 +2704,7 @@ export default function PayrollView() {
                 weekLabel={weekLabel}
                 sat={sat}
                 fri={fri}
+                notesByEvent={notesByEvent}
               />
             ))}
             </PaySuggestionsContext.Provider>

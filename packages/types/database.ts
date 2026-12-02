@@ -1275,6 +1275,54 @@ export type Database = {
           },
         ]
       }
+      leg_payroll_notes: {
+        Row: {
+          author_id: string | null
+          author_name: string | null
+          created_at: string
+          event_id: string
+          id: string
+          load_id: string | null
+          org_id: string
+          text: string
+        }
+        Insert: {
+          author_id?: string | null
+          author_name?: string | null
+          created_at?: string
+          event_id: string
+          id?: string
+          load_id?: string | null
+          org_id: string
+          text: string
+        }
+        Update: {
+          author_id?: string | null
+          author_name?: string | null
+          created_at?: string
+          event_id?: string
+          id?: string
+          load_id?: string | null
+          org_id?: string
+          text?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "leg_payroll_notes_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "events"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "leg_payroll_notes_load_id_fkey"
+            columns: ["load_id"]
+            isOneToOne: false
+            referencedRelation: "loads"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       load_documents: {
         Row: {
           event_id: string

@@ -22,6 +22,7 @@ import { localDateStr, parseTimeInput } from '@/lib/time-utils';
 import { isActiveOn } from '@/lib/lifecycle';
 import { AssetSelect } from './AssetSelect';
 import type { CalendarEvent, Driver, EventStatus, Accessorial, Stop, RefNum, LoadAuditEntry, CustomerMatchResult } from '@/lib/types';
+import { PayrollNotesBlock, PAYROLL_NOTE_COLOR, type NoteLegOption } from '@/components/payroll/LegPayrollNotes';
 import { NON_REVENUE_TYPES } from '@/lib/types';
 import { matchCustomer } from '@/lib/customerMatch';
 import { NewBrokerReviewModal } from './NewBrokerReviewModal';
@@ -2173,6 +2174,12 @@ export default function EventModal() {
   const [originalInternalNotes, setOriginalInternalNotes] = useState<import('@fleetcal/types').InternalNote[]>([]);
   const [noteComposer, setNoteComposer] = useState<string>('');
   const [noteComposerOpen, setNoteComposerOpen] = useState<boolean>(false);
+  // Payroll notes are their own thread (see LegPayrollNotes.tsx): they
+  // post straight to the API, so unlike internalNotes there is no
+  // buffered array here — only the composer's open state and a count
+  // for the section header's badge.
+  const [payrollNoteOpen,  setPayrollNoteOpen]  = useState<boolean>(false);
+  const [payrollNoteCount, setPayrollNoteCount] = useState<number>(0);
   const driverPayAutoSet = useRef(false); // true when driverPay was auto-filled from pct
   const [driverPayIsAuto, setDriverPayIsAuto] = useState(false);
   const [prevDriverPay, setPrevDriverPay] = useState<number | null>(null);
@@ -2509,6 +2516,17 @@ export default function EventModal() {
     () => relayLegs.filter(l => l.id !== modalEventId),
     [relayLegs, modalEventId],
   );
+  /** Legs a payroll note can be filed against, anchored by event id —
+   *  never by leg index, which is a slot in the current tiling and not
+   *  an identity (PUT /v1/loads/:id/legs re-tiles on every relay edit). */
+  const payrollNoteLegs = useMemo<NoteLegOption[]>(
+    () => relayLegs.map(l => ({
+      eventId:  l.id,
+      legIndex: l.legIndex ?? 0,
+      driver:   l.driverName ?? null,
+    })),
+    [relayLegs],
+  );
   // Marker-relative position of the viewed leg (drives the per-leg
   // stops window + miles slice). Explicit legIndex wins; fall back to
   // array position, then to the legacy role mapping.
@@ -2719,7 +2737,7 @@ export default function EventModal() {
   };
 
   useEffect(() => {
-    if (!modalOpen) { setConfirmDel(false); setConfirmRemoveRateCon(false); setConfirmSkip(false); setConfirmBatchCancel(false); setParseState('idle'); setParseError(''); setRateConPdf(undefined); setRateConOriginal(undefined); setShowPdfViewer(false); setShowMapPanel(false); setIsDirty(false); setShowSavePrompt(false); setAccessorials([]); setStops([]); setBrokerMatch({ status: 'none' }); setBrokerSaveBlocked(false); setShowBrokerProfile(false); setDupLoadNum(null); setPendingSave(null); setGeocodeBlock(null); setLoadedMiles(null); setOtherLegMiles({}); setShowDriverSummary(false); setLinkedTrailerId(undefined); setPriority(false); setEventKind('revenue'); setNonRevenueType('Maintenance'); setDocsTab('rateCon'); setLoadDocuments([]); setLoadInvoices([]); setSelectedDocUrl(null); setSelectedDocId(null); setAuditLog([]); setInternalNotes([]); setOriginalInternalNotes([]); setNoteComposer(''); setNoteComposerOpen(false); setPendingNewBroker(null); setLegPays({}); setLegPaySources({}); setLegEdits({}); setDraftLegs([]); setPendingSplitStopId(null); setPendingSplitTargetId(null); setSplitPayNotice(null); pendingSplitLockRef.current = false; setLegAnchors({}); setExplicitClears({}); setLegsFetchingLoadIds([]); setSuggestAssetSwap(null); setSuggestDriverSwap(null); return; }
+    if (!modalOpen) { setConfirmDel(false); setConfirmRemoveRateCon(false); setConfirmSkip(false); setConfirmBatchCancel(false); setParseState('idle'); setParseError(''); setRateConPdf(undefined); setRateConOriginal(undefined); setShowPdfViewer(false); setShowMapPanel(false); setIsDirty(false); setShowSavePrompt(false); setAccessorials([]); setStops([]); setBrokerMatch({ status: 'none' }); setBrokerSaveBlocked(false); setShowBrokerProfile(false); setDupLoadNum(null); setPendingSave(null); setGeocodeBlock(null); setLoadedMiles(null); setOtherLegMiles({}); setShowDriverSummary(false); setLinkedTrailerId(undefined); setPriority(false); setEventKind('revenue'); setNonRevenueType('Maintenance'); setDocsTab('rateCon'); setLoadDocuments([]); setLoadInvoices([]); setSelectedDocUrl(null); setSelectedDocId(null); setAuditLog([]); setInternalNotes([]); setOriginalInternalNotes([]); setNoteComposer(''); setNoteComposerOpen(false); setPayrollNoteOpen(false); setPayrollNoteCount(0); setPendingNewBroker(null); setLegPays({}); setLegPaySources({}); setLegEdits({}); setDraftLegs([]); setPendingSplitStopId(null); setPendingSplitTargetId(null); setSplitPayNotice(null); pendingSplitLockRef.current = false; setLegAnchors({}); setExplicitClears({}); setLegsFetchingLoadIds([]); setSuggestAssetSwap(null); setSuggestDriverSwap(null); return; }
     setParseState('idle'); setParseError('');
     setRateConPdf(undefined); setRateConOriginal(undefined); setShowPdfViewer(false); setShowMapPanel(modalShowMap);
     setIsDirty(false); setShowSavePrompt(false);
@@ -7687,14 +7705,41 @@ export default function EventModal() {
                     <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--gc-text-3)' }}>
                       {SECTION_LABELS[section]}
                     </div>
-                    {section === 'financial' && eventKind === 'revenue' && canViewPrice && (
-                      <button type="button" onClick={addAccessorial}
-                        className="flex items-center gap-1 text-xs font-semibold transition-opacity"
-                        style={{ color: ACC_COLOR }}
-                        onMouseEnter={e => (e.currentTarget.style.opacity = '0.7')}
-                        onMouseLeave={e => (e.currentTarget.style.opacity = '1')}>
-                        <Plus size={12} /> Accessorial
-                      </button>
+                    {section === 'financial' && eventKind === 'revenue' && (
+                      <div className="flex items-center gap-4">
+                        {canViewPrice && (
+                          <button type="button" onClick={addAccessorial}
+                            className="flex items-center gap-1 text-xs font-semibold transition-opacity"
+                            style={{ color: ACC_COLOR }}
+                            onMouseEnter={e => (e.currentTarget.style.opacity = '0.7')}
+                            onMouseLeave={e => (e.currentTarget.style.opacity = '1')}>
+                            <Plus size={12} /> Accessorial
+                          </button>
+                        )}
+                        {/* Payroll notes are dispatch→payroll, not money,
+                            so they are NOT gated on loads.view_price the
+                            way accessorials are. A dispatcher who cannot
+                            see the rate can still report that a driver
+                            sat four hours at the consignee. */}
+                        {isEdit && !isReadOnly && (
+                          <button type="button" onClick={() => setPayrollNoteOpen(true)}
+                            className="flex items-center gap-1 text-xs font-semibold transition-opacity"
+                            style={{ color: PAYROLL_NOTE_COLOR }}
+                            onMouseEnter={e => (e.currentTarget.style.opacity = '0.7')}
+                            onMouseLeave={e => (e.currentTarget.style.opacity = '1')}>
+                            <Plus size={12} /> Payroll Note
+                            {payrollNoteCount > 0 && (
+                              <span style={{
+                                fontSize: 10, fontWeight: 700, lineHeight: 1,
+                                padding: '2px 5px', borderRadius: 8,
+                                background: `${PAYROLL_NOTE_COLOR}1f`,
+                              }}>
+                                {payrollNoteCount}
+                              </span>
+                            )}
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                   <SectionFields
@@ -7853,6 +7898,22 @@ export default function EventModal() {
                       </div>
                     );
                   })()}
+                  {/* Payroll notes. Posts immediately rather than on the
+                      modal's Save — see LegPayrollNotes.tsx. Edit mode
+                      only: a note has to anchor to a leg that exists. */}
+                  {section === 'financial' && eventKind === 'revenue' && isEdit && (
+                    <PayrollNotesBlock
+                      key={currentEv?.loadId ?? 'new'}
+                      loadId={currentEv?.loadId ?? null}
+                      legs={payrollNoteLegs}
+                      viewedEventId={modalEventId ?? null}
+                      authorName={currentUserName}
+                      canEdit={!isReadOnly}
+                      open={payrollNoteOpen}
+                      onOpenChange={setPayrollNoteOpen}
+                      onCountChange={setPayrollNoteCount}
+                    />
+                  )}
                 </div>
               );
             })}

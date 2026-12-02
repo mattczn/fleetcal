@@ -49,6 +49,7 @@ import type {
   ListDriverAssetPrefsResponse, SetDriverAssetPrefRequest, SetDriverAssetPrefResponse,
   ListSavedLocationsResponse, CreateSavedLocationRequest, CreateSavedLocationResponse,
   UpdateSavedLocationRequest, UpdateSavedLocationResponse,
+  ListLegPayrollNotesResponse, CreateLegPayrollNoteRequest, CreateLegPayrollNoteResponse,
   ListPayrollAdjustmentsResponse, CreatePayrollAdjustmentRequest, CreatePayrollAdjustmentResponse,
   DeletePayrollAdjustmentResponse,
   ListPayrollRecordsResponse, UpsertPayrollRecordRequest, UpsertPayrollRecordResponse,
@@ -1447,6 +1448,25 @@ class RailwayClient {
   }
   createPayrollAdjustment(body: CreatePayrollAdjustmentRequest) {
     return this.req<CreatePayrollAdjustmentResponse>('POST', '/v1/payroll/adjustments', body);
+  }
+
+  // ── Leg payroll notes ─────────────────────────────────────────────────
+  /** Pass `loadId` for one load's notes (the load modal), or `from`/`to`
+   *  (YYYY-MM-DD) for every note on a leg starting in that range (the
+   *  payroll week). The server resolves the week's legs itself — do not
+   *  try to send their ids, a URL past ~640 of them truncates silently. */
+  listLegPayrollNotes(query: { loadId?: string; from?: string; to?: string }) {
+    const qs = new URLSearchParams();
+    if (query.loadId) qs.set('loadId', query.loadId);
+    if (query.from)   qs.set('from',   query.from);
+    if (query.to)     qs.set('to',     query.to);
+    return this.req<ListLegPayrollNotesResponse>('GET', `/v1/payroll-notes?${qs.toString()}`);
+  }
+  createLegPayrollNote(body: CreateLegPayrollNoteRequest) {
+    return this.req<CreateLegPayrollNoteResponse>('POST', '/v1/payroll-notes', body);
+  }
+  deleteLegPayrollNote(id: string) {
+    return this.req<void>('DELETE', `/v1/payroll-notes/${id}`);
   }
   /** Resolves with `weekFinalized: true` when the adjustment's week
    *  already has a live payroll record — the write still happens (see

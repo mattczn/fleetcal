@@ -14,7 +14,7 @@ import type {
   Accessorial, Asset, CheckCall, Customer, CustomerContact, Dispatcher, Driver,
   FuelReport, FuelReportMatchStatus,
   FuelTransaction, FuelTransactionMatchStatus, FuelTransactionProvider,
-  InternalNote, Invoice, InvoiceLineItem, InvoiceStatus, Load, LoadAuditEntry,
+  InternalNote, Invoice, InvoiceLineItem, InvoiceStatus, LegPayrollNote, Load, LoadAuditEntry,
   MaintenanceReport, MaintenanceReportStatus, MaintenanceReportPhoto,
   MaintenanceActionItem, MaintenanceActionItemPhoto, MaintenanceCategory, MaintenancePriority, MaintenanceActionStatus,
   OrgSettings, PayrollAdjustment, PayrollRecord, RefNum, SavedLocation, Stop, Trailer,
@@ -1064,6 +1064,25 @@ export interface UpdateSavedLocationResponse { location: SavedLocation; }
 // Query params:
 //   weekStart? — filter to one week (YYYY-MM-DD)
 //   driverName? — filter to one driver
+/* ── Leg payroll notes ──────────────────────────────────────────────
+ * GET  /v1/payroll-notes?loadId=            — every note on a load
+ * GET  /v1/payroll-notes?from=&to=          — notes on legs starting in
+ *                                             a date range (payroll week)
+ * POST /v1/payroll-notes                    — one note on one leg
+ * DELETE /v1/payroll-notes/:id
+ */
+export interface ListLegPayrollNotesResponse { notes: LegPayrollNote[]; }
+export interface CreateLegPayrollNoteRequest {
+  /** The leg the note is about. Must belong to the caller's org. */
+  eventId:     string;
+  text:        string;
+  /** Display name of the author. The Clerk user id is stamped
+   *  server-side from the token; only the name has to be sent, because
+   *  the API has no directory to look one up in. */
+  authorName?: string | null;
+}
+export interface CreateLegPayrollNoteResponse { note: LegPayrollNote; }
+
 export interface ListPayrollAdjustmentsResponse { adjustments: PayrollAdjustment[]; }
 export interface CreatePayrollAdjustmentRequest {
   driverName:   string;
