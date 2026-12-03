@@ -1537,10 +1537,17 @@ function DriverCard({ row, assets, drivers, orgId, weekStart, orgName, orgLogoUr
         <table className="w-full text-sm">
           <thead>
             <tr style={{ borderBottom: '1px solid var(--gc-border-light)' }}>
-              {['Date', 'Leg', 'Event Title', 'Load #', 'Miles', 'Load Value', 'Driver Pay'].map(h => (
+              <th className="px-4 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide" style={{ color: 'var(--gc-text-3)' }}>Date</th>
+              {/* Payroll notes. Its own column, and an outline icon on
+                  every row rather than only where a note exists: a
+                  column that appears and disappears per row reads as
+                  clutter, and a consistent target is also where you go
+                  to check there is nothing. */}
+              <th className="px-1 py-2.5 print:hidden" style={{ width: 32 }} />
+              {['Leg', 'Event Title', 'Load #', 'Miles', 'Load Value', 'Driver Pay'].map(h => (
                 <th key={h} className="px-4 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide" style={{ color: 'var(--gc-text-3)' }}>{h}</th>
               ))}
-              <th className="px-2 py-2.5 print:hidden" style={{ width: 76 }} />
+              <th className="px-2 py-2.5 print:hidden" style={{ width: 44 }} />
             </tr>
           </thead>
           <tbody>
@@ -1573,6 +1580,46 @@ function DriverCard({ row, assets, drivers, orgId, weekStart, orgName, orgLogoUr
                           >!</span>
                         )}
                       </div>
+                    </td>
+                    <td className="px-1 py-3 print:hidden">
+                      <Tooltip content={
+                        legNotes.length === 0
+                          ? <>No payroll notes on this leg.</>
+                          : <>{legNotes.length === 1 ? 'A payroll note' : `${legNotes.length} payroll notes`} from dispatch on this leg. Click to read.</>
+                      }>
+                        <button
+                          onClick={() => setNotesOpenLoadId(isNotesOpen ? null : load.id)}
+                          className="relative flex items-center justify-center w-7 h-7 rounded-full transition-colors"
+                          style={{
+                            color: legNotes.length > 0 ? PAYROLL_NOTE_COLOR : 'var(--gc-text-3)',
+                            background: isNotesOpen
+                              ? (legNotes.length > 0 ? `${PAYROLL_NOTE_COLOR}1f` : 'var(--gc-hover)')
+                              : 'transparent',
+                          }}
+                          onMouseEnter={e => {
+                            e.currentTarget.style.background = legNotes.length > 0
+                              ? `${PAYROLL_NOTE_COLOR}1f` : 'var(--gc-hover)';
+                          }}
+                          onMouseLeave={e => {
+                            e.currentTarget.style.background = isNotesOpen
+                              ? (legNotes.length > 0 ? `${PAYROLL_NOTE_COLOR}1f` : 'var(--gc-hover)')
+                              : 'transparent';
+                          }}
+                        >
+                          <MessageSquareText size={13} />
+                          {legNotes.length > 0 && (
+                            <span
+                              className="absolute -top-0.5 -right-0.5 flex items-center justify-center rounded-full font-bold"
+                              style={{
+                                minWidth: 14, height: 14, padding: '0 3px', fontSize: 9,
+                                background: PAYROLL_NOTE_COLOR, color: '#fff',
+                              }}
+                            >
+                              {legNotes.length}
+                            </span>
+                          )}
+                        </button>
+                      </Tooltip>
                     </td>
                     <td className="px-4 py-3"><LegBadge role={load.relayRole} /></td>
                     <td className="px-4 py-3 max-w-[240px]">
@@ -1653,39 +1700,8 @@ function DriverCard({ row, assets, drivers, orgId, weekStart, orgName, orgLogoUr
                         locked={isFinalized}
                       />
                     </td>
-                    {/* Payroll note + Defer/Undo icons */}
+                    {/* Defer / Undo icon */}
                     <td className="px-2 py-3 print:hidden">
-                      <div className="flex items-center gap-0.5">
-                      {/* Payroll notes. Only rendered when the leg has
-                          one — an empty bell on every row is noise, and
-                          notes are written on the load, not here. */}
-                      {legNotes.length > 0 && (
-                        <Tooltip content={
-                          <>{legNotes.length === 1 ? 'A payroll note' : `${legNotes.length} payroll notes`} from dispatch on this leg. Click to read.</>
-                        }>
-                          <button
-                            onClick={() => setNotesOpenLoadId(isNotesOpen ? null : load.id)}
-                            className="relative flex items-center justify-center w-7 h-7 rounded-full transition-colors"
-                            style={{
-                              color: PAYROLL_NOTE_COLOR,
-                              background: isNotesOpen ? `${PAYROLL_NOTE_COLOR}1f` : 'transparent',
-                            }}
-                            onMouseEnter={e => { e.currentTarget.style.background = `${PAYROLL_NOTE_COLOR}1f`; }}
-                            onMouseLeave={e => { e.currentTarget.style.background = isNotesOpen ? `${PAYROLL_NOTE_COLOR}1f` : 'transparent'; }}
-                          >
-                            <MessageSquareText size={13} />
-                            <span
-                              className="absolute -top-0.5 -right-0.5 flex items-center justify-center rounded-full font-bold"
-                              style={{
-                                minWidth: 14, height: 14, padding: '0 3px', fontSize: 9,
-                                background: PAYROLL_NOTE_COLOR, color: '#fff',
-                              }}
-                            >
-                              {legNotes.length}
-                            </span>
-                          </button>
-                        </Tooltip>
-                      )}
                       {isDeferredIn ? (
                         /* Deferred-in load: show undo button */
                         <Tooltip content={<>Undo defer — move this load&rsquo;s pay back to its <strong>original week</strong>. Removes the matched +/&minus; deferred adjustment pair.</>}>
@@ -1723,14 +1739,13 @@ function DriverCard({ row, assets, drivers, orgId, weekStart, orgName, orgLogoUr
                           </button>
                         </Tooltip>
                       )}
-                      </div>
                     </td>
                   </tr>
 
                   {/* Payroll notes panel */}
                   {isNotesOpen && (
                     <tr style={{ borderBottom: '1px solid var(--gc-border-light)' }}>
-                      <td colSpan={8} style={{ padding: '10px 16px 12px', background: 'var(--gc-surface)' }}>
+                      <td colSpan={9} style={{ padding: '10px 16px 12px', background: 'var(--gc-surface)' }}>
                         <div style={{
                           borderLeft: `3px solid ${PAYROLL_NOTE_COLOR}`,
                           paddingLeft: 12,
@@ -1754,7 +1769,7 @@ function DriverCard({ row, assets, drivers, orgId, weekStart, orgName, orgLogoUr
                   {/* Undo defer confirm */}
                   {isUndoOpen && (
                     <tr style={{ borderBottom: '1px solid var(--gc-border-light)' }}>
-                      <td colSpan={8} style={{ padding: '10px 16px 12px', background: 'var(--gc-surface)' }}>
+                      <td colSpan={9} style={{ padding: '10px 16px 12px', background: 'var(--gc-surface)' }}>
                         <div className="flex items-center gap-3 flex-wrap">
                           <span className="text-sm flex-1" style={{ color: 'var(--gc-text-2)' }}>
                             Move <strong>{load.title ?? 'this load'}</strong> back to its original week?
@@ -1784,7 +1799,7 @@ function DriverCard({ row, assets, drivers, orgId, weekStart, orgName, orgLogoUr
                   {/* Inline defer form */}
                   {isDeferOpen && (
                     <tr style={{ borderBottom: '1px solid var(--gc-border-light)' }}>
-                      <td colSpan={8} style={{ padding: '10px 16px 12px', background: 'var(--gc-surface)' }}>
+                      <td colSpan={9} style={{ padding: '10px 16px 12px', background: 'var(--gc-surface)' }}>
                         {!deferConfirm ? (
                           /* ── Form: just pick the target week ── */
                           <div className="flex items-end gap-3 flex-wrap">
