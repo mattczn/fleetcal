@@ -19,9 +19,10 @@
  *            deadhead / return miles where the leg is linked, else
  *            straight-line × ROAD_FACTOR between the stops (yard moves at
  *            the base are left to local work)
- *   relays   a load's rate is split across its linehaul legs by what each
- *            leg's lane usually pays as a whole load (else by miles at the
- *            load's $/mi) — truck time misprices legs that sit in a yard;
+ *   relays   a load's rate is split across its linehaul legs in proportion to
+ *            the driver pay on each (when all are recorded), else what each
+ *            leg's lane usually pays as a whole load, else miles at the
+ *            load's $/mi — truck time misprices legs that sit in a yard;
  *            a short relay shuttle (≤ SHUTTLE_MILES) earns nothing itself —
  *            its pay, miles and truck time ride on the linehaul as cost
  *   cost     driver pay (payroll's per-leg amount, else the calendar's,
@@ -147,8 +148,8 @@ async function buildTrips(orgId: string): Promise<LaneTripsResponse> {
   const [actuals, { byEvent: payByEvent, tripPay }] = await Promise.all([fetchLegActuals(events.map((e) => e.id)), payrollPay(orgId, since)]);
 
   // Legs by driver. A relay load's rate is split across its linehaul legs by
-  // what each leg's lane usually pays on its own (Vegas → SLC ≈ $1,600),
-  // else by its miles at the load's rate per mile. Short relay shuttles
+  // driver pay, else what each leg's lane usually pays on its own (Vegas →
+  // SLC ≈ $1,600), else by its miles at the load's rate per mile. Short relay shuttles
   // (≤ SHUTTLE_MILES, e.g. a Vegas pickup to the yard) earn nothing
   // themselves — their pay, miles and truck time are charged to the linehaul.
   const byDriver = new Map<string, DriverLeg[]>();
@@ -202,11 +203,16 @@ async function buildTrips(orgId: string): Promise<LaneTripsResponse> {
   }
 
   for (const { rate, windows, info, shuttle } of loads) {
-    // Each linehaul leg's value: its lane's usual rate, else miles × the load's $/mi.
+    // Each linehaul leg's weight: the driver pay on it when every linehaul
+    // leg has pay recorded; else its lane's usual rate, else miles × the
+    // load's $/mi.
     const lineMiles = info.reduce((s, x, i) => s + (shuttle[i] ? 0 : x.miles), 0);
+    const allPaid = info.every((x, i) => shuttle[i] || (x.recorded?.[0] ?? 0) > 0);
+    const oneLinehaul = shuttle.filter((x) => !x).length === 1;
     const valued = info.map((x, i) => {
       if (shuttle[i]) return { value: 0, basis: "shuttle" as const };
-      if (info.length === 1) return { value: rate, basis: "whole" as const };
+      if (oneLinehaul) return { value: rate, basis: "whole" as const };
+      if (allPaid) return { value: x.recorded![0], basis: "pay" as const };
       const market = pairMarket.get(pairKey(x.seg[0], x.seg[x.seg.length - 1]) ?? "");
       return market != null ? { value: market, basis: "market" as const } : { value: lineMiles > 0 ? (x.miles * rate) / lineMiles : 0, basis: "miles" as const };
     });
@@ -216,7 +222,8 @@ async function buildTrips(orgId: string): Promise<LaneTripsResponse> {
     const split: LaneTripLeg["split"] = info.length > 1 ? info.map((x, i) => ({
       eventId: x.l.id, driver: x.l.driver_name?.trim() || null,
       from: placeName(x.seg[0]), to: placeName(x.seg[x.seg.length - 1]),
-      value: r0(rate * lineShare[i]), basis: valued[i].basis === "whole" ? "market" : valued[i].basis,
+      value: r0(rate * lineShare[i]), basis: valued[i].basis,
+      pay: x.recorded ? r0(x.recorded[0]) : null, miles: r0(x.miles),
     })) : null;
     const relayCost = info.reduce((sum, x, i) => {
       if (!shuttle[i]) return sum;

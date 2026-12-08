@@ -10,7 +10,7 @@
 
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, Loader2, Map as MapIcon, RefreshCw, X } from 'lucide-react';
-import type { LaneCircuit, LaneCircuitNode, LaneTrip, LaneTripTotals, LaneTripsResponse, TripType } from '@fleetcal/types';
+import type { LaneCircuit, LaneCircuitNode, LaneTrip, LaneTripLeg, LaneTripTotals, LaneTripsResponse, TripType } from '@fleetcal/types';
 import { railway } from '@/lib/railway';
 import { loadGoogleMaps, MAP_ID } from '@/lib/googleMaps';
 
@@ -18,6 +18,19 @@ const money = (n: number) => `${n < 0 ? '−' : ''}$${Math.abs(Math.round(n)).to
 const day = (s: string) => new Date(`${s.slice(0, 10)}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const LEG_COLORS = ['#1a73e8', '#d97706', '#16a34a', '#9333ea', '#dc2626', '#0891b2'];
 const MAX_COMPARE = 4;
+const BASIS_LABEL: Record<LaneTripLeg['shareBasis'], string> = {
+  whole: 'whole load', pay: 'by driver pay', market: 'lane rate', miles: 'by miles', shuttle: 'shuttle',
+};
+const SHARED_BY: Record<string, string> = {
+  whole: '— one linehaul leg takes the whole rate', pay: 'in proportion to their driver pay', market: "by what each leg's lane usually pays on its own", miles: 'by miles',
+};
+const BASIS_TIP: Record<LaneTripLeg['shareBasis'], string> = {
+  whole: 'One driver ran the whole load',
+  pay: "In proportion to each linehaul leg's driver pay",
+  market: "What each leg's lane usually pays on its own (driver pay isn't recorded on every leg yet)",
+  miles: "Each leg's miles at the load's rate per mile (no pay recorded and no usual rate for the lane)",
+  shuttle: 'A short relay shuttle earns nothing itself; its cost rides on the linehaul',
+};
 // The last result, so switching tabs shows it at once while it refreshes.
 let lastTrips: LaneTripsResponse | null = null;
 
@@ -54,7 +67,7 @@ function average(ts: LaneTrip[]): LaneTripTotals {
 interface Row { id: string; type: TripType | null; circuits: LaneCircuit[]; trips: LaneTrip[]; totals: LaneTripTotals }
 interface CompareItem { id: string; title: React.ReactNode; sub: string; totals: LaneTripTotals; standard: number | null }
 
-export default function LaneTripsView({ canEdit }: { canEdit: boolean }) {
+export default function LaneTripsView({ canEdit, onOpenLoad }: { canEdit: boolean; onOpenLoad?: (loadId: string, eventId: string) => void }) {
   const [fresh, setFresh] = useState(0);
   const [result, setResult] = useState<{ data?: LaneTripsResponse; error?: string } | null>(() => (lastTrips ? { data: lastTrips } : null));
   const [refreshing, setRefreshing] = useState(false);
@@ -80,6 +93,7 @@ export default function LaneTripsView({ canEdit }: { canEdit: boolean }) {
   const [open, setOpen] = useState<string | null>(null);
   const [compare, setCompare] = useState<string[]>([]);
   const [mapTrip, setMapTrip] = useState<string | null>(null);
+  const [loadFocus, setLoadFocus] = useState<{ tripId: string; eventId: string } | null>(null);
 
   const tripsByCircuit = useMemo(() => {
     const m = new Map<string, LaneTrip[]>();
@@ -112,6 +126,7 @@ export default function LaneTripsView({ canEdit }: { canEdit: boolean }) {
   }, [data, tripTypes, circuitByKey, tripsByCircuit, search, minTrips, showOpen]);
 
   const tripById = useMemo(() => new Map((data?.trips ?? []).map((t) => [t.id, t])), [data]);
+  const tripOfEvent = useMemo(() => new Map((data?.trips ?? []).flatMap((t) => t.legs.map((l) => [l.eventId, t] as const))), [data]);
   const compareItems = useMemo<CompareItem[]>(() => compare.map((id): CompareItem | null => {
     if (id.startsWith('trip:')) {
       const t = tripById.get(id.slice(5));
@@ -136,6 +151,7 @@ export default function LaneTripsView({ canEdit }: { canEdit: boolean }) {
   if (!data.available) return <div className="p-4 text-[13px]" style={{ color: 'var(--gc-text-3)' }}>Draw areas and mark your home bases on the Map tab first.</div>;
   const p = data.params;
   const focused = mapTrip ? tripById.get(mapTrip) ?? null : null;
+  const focusedLoad = loadFocus ? tripById.get(loadFocus.tripId)?.legs.find((l) => l.eventId === loadFocus.eventId) ?? null : null;
 
   return (
     <div>
@@ -173,6 +189,10 @@ export default function LaneTripsView({ canEdit }: { canEdit: boolean }) {
       </div>
 
       {compareItems.length ? <ComparePanel items={compareItems} onRemove={toggleCompare} onClear={() => setCompare([])} /> : null}
+      {focusedLoad ? (
+        <LoadPanel leg={focusedLoad} tripOfEvent={tripOfEvent} circuitByKey={circuitByKey} onShowTrip={setMapTrip}
+          onOpenLoad={onOpenLoad} onClose={() => setLoadFocus(null)} />
+      ) : null}
       {focused ? <TripMap trip={focused} circuit={circuitByKey.get(focused.circuitKey) ?? null} onClose={() => setMapTrip(null)} /> : null}
 
       <div className="rounded-lg overflow-x-auto" style={{ border: '1px solid var(--gc-border)', background: 'var(--gc-surface)' }}>
@@ -243,7 +263,8 @@ export default function LaneTripsView({ canEdit }: { canEdit: boolean }) {
                       <td />
                       <td colSpan={12} className="px-3 py-3">
                         <TripTypeEditor row={r} types={tripTypes} canEdit={canEdit} onSave={saveTypes} />
-                        <TripList trips={r.trips} compare={compare} onCompare={toggleCompare} onMap={setMapTrip} circuitByKey={circuitByKey} showChain={r.circuits.length > 1} />
+                        <TripList trips={r.trips} compare={compare} onCompare={toggleCompare} onMap={setMapTrip} circuitByKey={circuitByKey} showChain={r.circuits.length > 1}
+                          onLoad={(tripId, eventId) => setLoadFocus({ tripId, eventId })} />
                       </td>
                     </tr>
                   ) : null}
@@ -258,9 +279,9 @@ export default function LaneTripsView({ canEdit }: { canEdit: boolean }) {
   );
 }
 
-function TripList({ trips, compare, onCompare, onMap, circuitByKey, showChain }: {
+function TripList({ trips, compare, onCompare, onMap, onLoad, circuitByKey, showChain }: {
   trips: LaneTrip[]; compare: string[]; onCompare: (id: string) => void; onMap: (id: string) => void;
-  circuitByKey: Map<string, LaneCircuit>; showChain: boolean;
+  onLoad: (tripId: string, eventId: string) => void; circuitByKey: Map<string, LaneCircuit>; showChain: boolean;
 }) {
   const [all, setAll] = useState(false);
   const shown = all ? trips : trips.slice(0, 15);
@@ -294,11 +315,13 @@ function TripList({ trips, compare, onCompare, onMap, circuitByKey, showChain }:
                   {showChain && c ? <div style={{ color: 'var(--gc-text-3)' }}>{chain(c.nodes, c.open)}</div> : null}
                   {t.legs.map((l) => (
                     <div key={l.eventId} style={{ color: l.shuttle ? 'var(--gc-text-3)' : 'var(--gc-text-2)' }}>
-                      {l.loadNum ? `#${l.loadNum} ` : ''}{l.from} → {l.to}
+                      <button type="button" onClick={() => onLoad(t.id, l.eventId)} className="font-semibold" style={{ color: 'var(--gc-blue)' }}
+                        title="See every leg of this load and whose trip it's on">
+                        {l.loadNum ? `#${l.loadNum}` : 'Load'}
+                      </button>{' '}{l.from} → {l.to}
                       {l.shuttle ? ' · relay shuttle (its cost rides on the linehaul)'
                         : l.split ? <> · {money(l.rate)} load, this part {money(l.revenue)}
-                          <span style={{ color: 'var(--gc-text-3)' }} title={l.shareBasis === 'market' ? "What this leg's lane usually pays on its own" : "This leg's miles at the load's rate per mile"}>
-                            {' '}({l.shareBasis === 'market' ? 'lane rate' : 'by miles'})</span></>
+                          <span style={{ color: 'var(--gc-text-3)' }} title={BASIS_TIP[l.shareBasis]}> ({BASIS_LABEL[l.shareBasis]})</span></>
                         : <> · {money(l.rate)}</>}
                       {l.emptyMilesBefore ? <span style={{ color: 'var(--gc-text-3)' }}> · {l.emptyMilesBefore} empty mi before</span> : null}
                       {l.split ? (
@@ -503,6 +526,70 @@ function ComparePanel({ items, onRemove, onClear }: { items: CompareItem[]; onRe
   );
 }
 
+function LoadPanel({ leg, tripOfEvent, circuitByKey, onShowTrip, onOpenLoad, onClose }: {
+  leg: LaneTripLeg; tripOfEvent: Map<string, LaneTrip>; circuitByKey: Map<string, LaneCircuit>;
+  onShowTrip: (tripId: string) => void; onOpenLoad?: (loadId: string, eventId: string) => void; onClose: () => void;
+}) {
+  const parts = leg.split ?? [{ eventId: leg.eventId, driver: tripOfEvent.get(leg.eventId)?.driver ?? null, from: leg.from, to: leg.to, value: leg.rate, basis: 'whole' as const, pay: leg.driverPay, miles: leg.loadedMiles }];
+  const totalPay = parts.reduce((s, p) => s + (p.pay ?? 0), 0);
+  const unpaid = parts.some((p) => p.pay == null);
+  return (
+    <div className="rounded-lg mb-3 overflow-x-auto" style={{ border: '1px solid var(--gc-border)', background: 'var(--gc-surface)' }}>
+      <div className="flex items-start gap-3 px-3 py-2 text-[12px]" style={{ borderBottom: '1px solid var(--gc-border)' }}>
+        <div>
+          <div className="font-semibold text-[13px]" style={{ color: 'var(--gc-text-1)' }}>
+            Load {leg.loadNum ? `#${leg.loadNum}` : ''} · {parts[0].from} → {parts[parts.length - 1].to} · {money(leg.rate)}
+          </div>
+          <div style={{ color: 'var(--gc-text-3)' }}>
+            {parts.length > 1
+              ? <>Run in {parts.length} legs. The rate is shared between the linehaul legs {SHARED_BY[leg.split?.find((p) => p.basis !== 'shuttle')?.basis ?? 'market']}; shuttles earn nothing themselves and their cost rides on the linehaul.</>
+              : 'One driver ran the whole load.'}
+            {' '}Driver pay {money(totalPay)}{unpaid ? ' so far (some legs have no pay recorded yet)' : ''} · contribution after pay {money(leg.rate - totalPay)}.
+          </div>
+        </div>
+        {onOpenLoad ? (
+          <button type="button" onClick={() => onOpenLoad(leg.loadId, leg.eventId)} className="ml-auto whitespace-nowrap font-semibold" style={{ color: 'var(--gc-blue)' }}>Open load</button>
+        ) : <span className="ml-auto" />}
+        <button type="button" onClick={onClose} style={{ color: 'var(--gc-text-3)' }}><X size={14} /></button>
+      </div>
+      <table className="w-full text-[12px]">
+        <thead>
+          <tr className="text-left text-[10px] uppercase tracking-wider" style={{ color: 'var(--gc-text-3)' }}>
+            <th className="px-3 py-1">Leg</th>
+            <th className="px-3 py-1">Driver</th>
+            <th className="px-3 py-1 text-right">Miles</th>
+            <th className="px-3 py-1 text-right">Pay</th>
+            <th className="px-3 py-1 text-right">Part of the rate</th>
+            <th className="px-3 py-1">On trip</th>
+          </tr>
+        </thead>
+        <tbody>
+          {parts.map((p, i) => {
+            const trip = tripOfEvent.get(p.eventId);
+            const c = trip ? circuitByKey.get(trip.circuitKey) : null;
+            return (
+              <tr key={p.eventId} style={{ borderTop: '1px solid var(--gc-border)', background: p.eventId === leg.eventId ? 'var(--gc-surface-2)' : undefined }}>
+                <td className="px-3 py-1.5">{i + 1}. {p.from} → {p.to}{p.basis === 'shuttle' ? <span style={{ color: 'var(--gc-text-3)' }}> · shuttle</span> : null}</td>
+                <td className="px-3 py-1.5">{p.driver ?? '—'}</td>
+                <td className="px-3 py-1.5 text-right">{p.miles}</td>
+                <td className="px-3 py-1.5 text-right">{p.pay != null ? money(p.pay) : '—'}</td>
+                <td className="px-3 py-1.5 text-right" title={BASIS_TIP[p.basis]}>{p.basis === 'shuttle' ? '—' : money(p.value)}</td>
+                <td className="px-3 py-1.5">
+                  {trip && c ? (
+                    <button type="button" onClick={() => onShowTrip(trip.id)} className="text-left" style={{ color: 'var(--gc-blue)' }} title="Show this trip on the map">
+                      {chain(c.nodes, c.open)} <span style={{ color: 'var(--gc-text-3)' }}>· {day(trip.start)}–{day(trip.end)}</span>
+                    </button>
+                  ) : <span style={{ color: 'var(--gc-text-3)' }}>Local work — not on an OTR trip</span>}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function TripMap({ trip, circuit, onClose }: { trip: LaneTrip; circuit: LaneCircuit | null; onClose: () => void }) {
   const box = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<google.maps.Map | null>(null);
@@ -551,6 +638,10 @@ function TripMap({ trip, circuit, onClose }: { trip: LaneTrip; circuit: LaneCirc
       <div className="flex items-start gap-2 px-3 py-2 text-[12px]" style={{ borderBottom: '1px solid var(--gc-border)' }}>
         <div>
           <div className="font-semibold" style={{ color: 'var(--gc-text-1)' }}>{circuit ? chain(circuit.nodes, circuit.open) : 'Trip'}</div>
+          <div style={{ color: 'var(--gc-text-2)' }}>
+            Revenue {money(trip.totals.revenue)} · pay {money(trip.totals.driverPay + trip.totals.layover)} · cost {money(trip.totals.cost)} ·{' '}
+            <b style={{ color: trip.totals.profit >= 0 ? '#1e8e3e' : '#c5221f' }}>profit {money(trip.totals.profit)}</b> over {trip.totals.days.toFixed(1)} days
+          </div>
           <div style={{ color: 'var(--gc-text-3)' }}>
             {trip.driver} · {day(trip.start)}–{day(trip.end)} · {trip.legs.map((l, i) => (
               <span key={l.eventId} style={{ color: l.shuttle ? undefined : LEG_COLORS[i % LEG_COLORS.length] }}>

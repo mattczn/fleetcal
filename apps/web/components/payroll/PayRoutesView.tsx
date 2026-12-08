@@ -127,7 +127,7 @@ export default function PayRoutesView() {
         {tab === 'rates' ? (
           <LaneRatesView canEdit={can('loads.edit')} />
         ) : tab === 'trips' ? (
-          <LaneTripsView canEdit={can('loads.edit')} />
+          <LaneTripsView canEdit={can('loads.edit')} onOpenLoad={(loadId, eventId) => void openLoad(loadId, eventId)} />
         ) : data ? (
           <div className="mb-3 text-[12px] space-y-1" style={{ color: 'var(--gc-text-3)' }}>
             <div>
