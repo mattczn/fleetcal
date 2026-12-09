@@ -26,6 +26,7 @@ import { useRouter } from "expo-router";
 import { useModules } from "@/lib/useModules";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
+import { compressImage, extensionFor, baseNameFor } from "@/lib/uploadPrep";
 import DateTimePicker from "@react-native-community/datetimepicker";
 import { supabase } from "@/lib/supabase";
 import { railway, type DriverMeResponse } from "@/lib/railway";
@@ -315,8 +316,10 @@ export default function ProfileScreen() {
         mimeType = res.assets[0]?.mimeType ?? "image/jpeg";
         fileName = res.assets[0]?.fileName ?? `${kind}-${Date.now()}.jpg`;
       } else if (source === "library") {
-        const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (!perm.granted) { Alert.alert("Permission needed", "Enable photo access in Settings."); return; }
+        // No permission request: the system photo picker doesn't need
+        // one. Asking for it on Android 13+ was refused (the app doesn't
+        // declare READ_MEDIA_IMAGES), which blocked "Choose from Library"
+        // with a Settings toggle drivers couldn't find.
         const res = await ImagePicker.launchImageLibraryAsync({
           mediaTypes: ImagePicker.MediaTypeOptions.Images,
           quality: 0.85, allowsMultipleSelection: false,
@@ -335,10 +338,24 @@ export default function ProfileScreen() {
         const a = res.assets?.[0];
         uri = a?.uri;
         mimeType = a?.mimeType ?? "application/octet-stream";
-        fileName = a?.name ?? `${kind}-${Date.now()}`;
+        // Android file providers often return names with no extension;
+        // the server takes the stored file's type from it.
+        const ext = extensionFor(a?.name, a?.mimeType);
+        fileName = a?.name
+          ? `${baseNameFor(a.name, a.mimeType)}.${ext}`
+          : `${kind}-${Date.now()}.${ext}`;
       }
 
       if (!uri) return;
+
+      // Full-size phone photos run 5–15 MB, which on truck-stop signal
+      // often never finished. Shrink to the same 3 MB cap as load docs.
+      if ((mimeType ?? "").startsWith("image/")) {
+        const compressed = await compressImage(uri);
+        uri = compressed.uri;
+        mimeType = compressed.mimeType;
+        fileName = `${(fileName ?? kind).replace(/\.[^./]+$/, "")}.jpg`;
+      }
 
       const form = new FormData();
       // eslint-disable-next-line @typescript-eslint/no-explicit-any

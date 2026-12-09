@@ -28,6 +28,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as FileSystem from "expo-file-system/legacy";
 import { uploadDocument, type DocumentKind } from "@/lib/api/documents";
+import { ApiError, isRetryableError, userFacingError } from "@/lib/railway";
 
 const QUEUE_KEY = "fleetcal-upload-queue-v1";
 const COPY_DIR  = `${FileSystem.documentDirectory ?? ""}upload-queue/`;
@@ -45,6 +46,10 @@ export interface PendingUpload {
   enqueuedAt: number;
   attempts:   number;
   lastError?: string;
+  /** The server refused this upload in a way retrying won't fix (e.g.
+   *  the load was reassigned). Kept — never silently dropped — so the
+   *  driver can see it and retry or remove it. */
+  failed?:    boolean;
 }
 
 type Listener = (queue: PendingUpload[]) => void;
@@ -170,13 +175,48 @@ async function removeFromQueue(id: string): Promise<void> {
   }
 }
 
-async function markAttemptFailed(id: string, error: string): Promise<void> {
+async function updateEntry(id: string, patch: Partial<PendingUpload>): Promise<void> {
   const queue = await readQueue();
-  const next = queue.map(e => e.id === id ? { ...e, attempts: e.attempts + 1, lastError: error } : e);
-  await writeQueue(next);
+  await writeQueue(queue.map(e => e.id === id ? { ...e, ...patch } : e));
+}
+
+/** Put a failed upload back in line and try it now. */
+export async function retryUpload(id: string): Promise<void> {
+  await updateEntry(id, { failed: false, attempts: 0, lastError: undefined });
+  void drainQueue();
+}
+
+/** Give up on a queued upload and delete its saved copy. */
+export async function discardUpload(id: string): Promise<void> {
+  await removeFromQueue(id);
+}
+
+/** 401 is worth retrying too: the session usually recovers (refresh, or
+ *  the driver signs back in) and the upload should then go through. */
+function shouldRetry(err: unknown): boolean {
+  return isRetryableError(err) || (err instanceof ApiError && err.status === 401);
 }
 
 let draining = false;
+let onUploadedDefault: ((entry: PendingUpload) => void) | undefined;
+
+// Retry timer. The queue used to drain only when the phone went from
+// offline to online, or on app launch — so an upload that failed while
+// the phone stayed online (a timeout, a server blip) sat there until the
+// driver happened to lose and regain signal. Now a failed drain schedules
+// another, backing off from 1 min up to 15 min.
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+let retryDelayMs = 60_000;
+const MAX_RETRY_DELAY_MS = 15 * 60_000;
+
+function scheduleRetry(): void {
+  if (retryTimer) return;
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    void drainQueue();
+  }, retryDelayMs);
+  retryDelayMs = Math.min(retryDelayMs * 2, MAX_RETRY_DELAY_MS);
+}
 
 /**
  * Attempt to upload every pending entry. Safe to call concurrently —
@@ -184,15 +224,19 @@ let draining = false;
  * upload. Returns the count of uploads that succeeded.
  *
  * The `onUploaded` callback fires once per successful upload so the
- * caller (in _layout) can invalidate the documents query.
+ * caller (in _layout) can invalidate the documents query. It's
+ * remembered, so later drains (retry timer, Retry button) use it too.
  */
 export async function drainQueue(onUploaded?: (entry: PendingUpload) => void): Promise<number> {
+  if (onUploaded) onUploadedDefault = onUploaded;
   if (draining) return 0;
   draining = true;
   let succeeded = 0;
+  let needsRetry = false;
   try {
     const queue = await readQueue();
     for (const entry of queue) {
+      if (entry.failed) continue;
       try {
         await uploadDocument({
           fileUri:    entry.fileUri,
@@ -206,16 +250,26 @@ export async function drainQueue(onUploaded?: (entry: PendingUpload) => void): P
         });
         await removeFromQueue(entry.id);
         succeeded++;
-        onUploaded?.(entry);
+        onUploadedDefault?.(entry);
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        await markAttemptFailed(entry.id, msg);
+        const retry = shouldRetry(err);
+        await updateEntry(entry.id, {
+          attempts:  entry.attempts + 1,
+          lastError: userFacingError(err, "The server rejected this file."),
+          failed:    !retry,
+        });
+        if (retry) needsRetry = true;
         // Don't abort the loop on a single failure — other entries
         // may target different events and still succeed.
       }
     }
   } finally {
     draining = false;
+  }
+  if (needsRetry) {
+    scheduleRetry();
+  } else {
+    retryDelayMs = 60_000;
   }
   return succeeded;
 }

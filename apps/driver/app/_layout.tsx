@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from "react";
-import { View, ActivityIndicator, AppState, type AppStateStatus } from "react-native";
+import { View, ActivityIndicator, Alert, AppState, type AppStateStatus } from "react-native";
 import { Stack, useRouter, useSegments } from "expo-router";
 import { focusManager, onlineManager } from "@tanstack/react-query";
 import { PersistQueryClientProvider } from "@tanstack/react-query-persist-client";
@@ -18,6 +18,7 @@ import {
 import { useDriverSession, type DriverSessionState } from "@/lib/useDriverSession";
 import { queryClient, asyncStoragePersister, PERSIST_MAX_AGE } from "@/lib/queryClient";
 import { drainQueue } from "@/lib/uploadQueue";
+import { recoverInterruptedCapture } from "@/lib/cameraRecovery";
 import { ThemeProvider } from "@/lib/ThemeProvider";
 
 // Drive React Query's online state from NetInfo so paused mutations
@@ -39,6 +40,9 @@ import { ThemeProvider } from "@/lib/ThemeProvider";
 // the phone is locked, burning Motive quota for no UX benefit.
 AppState.addEventListener("change", (state: AppStateStatus) => {
   focusManager.setFocused(state === "active");
+  // Retry queued uploads when the driver comes back to the app — the
+  // retry timer doesn't run while Android has the app suspended.
+  if (state === "active" && onlineManager.isOnline()) void drainQueue();
 });
 
 let lastOnline: boolean | null = null;
@@ -137,8 +141,30 @@ export default function RootLayout() {
   );
 }
 
+// Once per app process: finish a paperwork capture that Android
+// interrupted by killing the app while the camera was open.
+let recoveryChecked = false;
+
 function RootLayoutInner() {
   const session = useDriverSession();
+
+  useEffect(() => {
+    if (session.status !== "matched" || recoveryChecked) return;
+    recoveryChecked = true;
+    void recoverInterruptedCapture().then((r) => {
+      if (r.status === "recovered") {
+        Alert.alert(
+          "Photos recovered",
+          `Your phone closed FleetCal while the camera was open. We saved ` +
+          `${r.pages === 1 ? "your photo" : `your ${r.pages} pages`}` +
+          `${r.loadNum ? ` for load ${r.loadNum}` : ""} and are uploading ` +
+          `${r.pages === 1 ? "it" : "them"} now.`,
+        );
+      } else if (r.status === "failed") {
+        Alert.alert("Photos not saved", r.message);
+      }
+    });
+  }, [session.status]);
   const [fontsLoaded] = useFonts({
     PlusJakartaSans_500Medium,
     PlusJakartaSans_600SemiBold,

@@ -54,6 +54,45 @@ export function userFacingError(err: unknown, fallback = "Please try again."): s
   return fallback;
 }
 
+/**
+ * True when a failed request is worth retrying later: it never got an
+ * answer (no signal, timeout), or the server said "not now" (5xx, 408,
+ * 429). A 4xx like 403 (load reassigned) or 400 (bad file) will fail
+ * the same way every time, so retrying it just hides the problem.
+ */
+export function isRetryableError(err: unknown): boolean {
+  if (err instanceof ApiError) {
+    return err.status >= 500 || err.status === 408 || err.status === 429;
+  }
+  return true;
+}
+
+export class TimeoutError extends Error {
+  constructor(seconds: number) {
+    super(`Request timed out after ${seconds}s. Check your signal and try again.`);
+  }
+}
+
+// How long to wait for the server before giving up. Uploads get much
+// longer: a 3 MB file on one bar of LTE can legitimately take minutes.
+// Without any limit, a stalled request on weak signal left the driver
+// staring at "Uploading…" indefinitely.
+const JSON_TIMEOUT_MS   = 30_000;
+const UPLOAD_TIMEOUT_MS = 180_000;
+
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (controller.signal.aborted) throw new TimeoutError(Math.round(timeoutMs / 1000));
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function getToken(): Promise<string | null> {
   const { data } = await supabase.auth.getSession();
   return data.session?.access_token ?? null;
@@ -76,11 +115,11 @@ async function req<T>(
     baseHeaders["Content-Type"] = "application/json";
     payload = JSON.stringify(body);
   }
-  const send = (token: string | null) => fetch(`${BASE_URL}${path}`, {
+  const send = (token: string | null) => fetchWithTimeout(`${BASE_URL}${path}`, {
     method,
     headers: { ...baseHeaders, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: payload,
-  });
+  }, init?.isFormData ? UPLOAD_TIMEOUT_MS : JSON_TIMEOUT_MS);
 
   const token = await getToken();
   let res = await send(token);

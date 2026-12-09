@@ -6,13 +6,18 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import WebView from "react-native-webview";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { FileText, Plus, Trash2, X, Share2, UploadCloud, Pencil } from "lucide-react-native";
+import { FileText, Plus, Trash2, X, Share2, UploadCloud, Pencil, AlertTriangle } from "lucide-react-native";
 import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
 import { fetchDocuments, getSignedUrl, deleteDocument, type LoadDocument } from "@/lib/api/documents";
 import { UploadSheet } from "@/components/UploadSheet";
 import { EditDocumentKindSheet } from "@/components/EditDocumentKindSheet";
-import { subscribe as subscribeToUploadQueue, type PendingUpload } from "@/lib/uploadQueue";
+import {
+  subscribe as subscribeToUploadQueue,
+  retryUpload,
+  discardUpload,
+  type PendingUpload,
+} from "@/lib/uploadQueue";
 import { useTheme } from "@/lib/ThemeProvider";
 
 const txt = (weight: 500 | 600 | 700 | 800) => ({
@@ -261,6 +266,16 @@ export function DocumentsView({
     });
   }, [eventId]);
 
+  const retrying = pendingForLoad.filter(e => !e.failed);
+  const failed   = pendingForLoad.filter(e => e.failed);
+
+  function handleDiscard(entry: PendingUpload) {
+    Alert.alert("Remove upload?", `${entry.fileName} hasn't been uploaded. Removing it deletes the saved copy.`, [
+      { text: "Cancel", style: "cancel" },
+      { text: "Remove", style: "destructive", onPress: () => { void discardUpload(entry.id); } },
+    ]);
+  }
+
   function handleDelete(doc: LoadDocument) {
     Alert.alert("Delete document?", `Remove ${doc.fileName}?`, [
       { text: "Cancel", style: "cancel" },
@@ -295,7 +310,40 @@ export function DocumentsView({
           </Text>
         </TouchableOpacity>
 
-        {pendingForLoad.length > 0 && (
+        {failed.map(entry => (
+          <View key={entry.id} style={{
+            padding: 12,
+            borderRadius: 12,
+            backgroundColor: C.redBg,
+            borderWidth: 1,
+            borderColor: C.redBg,
+            marginBottom: 10,
+          }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+              <AlertTriangle size={16} color={C.redInk} strokeWidth={2.4} />
+              <View style={{ flex: 1 }}>
+                <Text style={[txt(700), { fontSize: 13, color: C.redInk }]} numberOfLines={1}>
+                  Couldn&apos;t upload {entry.fileName}
+                </Text>
+                {!!entry.lastError && (
+                  <Text style={[txt(500), { fontSize: 11, color: C.redInk, marginTop: 1 }]}>
+                    {entry.lastError}
+                  </Text>
+                )}
+              </View>
+            </View>
+            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 18, marginTop: 8 }}>
+              <TouchableOpacity onPress={() => handleDiscard(entry)} hitSlop={8}>
+                <Text style={[txt(700), { fontSize: 13, color: C.redInk }]}>Remove</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => { void retryUpload(entry.id); }} hitSlop={8}>
+                <Text style={[txt(800), { fontSize: 13, color: C.redInk }]}>Retry</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        ))}
+
+        {retrying.length > 0 && (
           <View style={{
             flexDirection: "row",
             alignItems: "center",
@@ -310,10 +358,10 @@ export function DocumentsView({
             <UploadCloud size={16} color={C.amberInk} strokeWidth={2.4} />
             <View style={{ flex: 1 }}>
               <Text style={[txt(700), { fontSize: 13, color: C.amberInk }]}>
-                {pendingForLoad.length} pending upload{pendingForLoad.length === 1 ? "" : "s"}
+                {retrying.length} pending upload{retrying.length === 1 ? "" : "s"}
               </Text>
               <Text style={[txt(500), { fontSize: 11, color: C.amberInk, marginTop: 1 }]}>
-                Will retry automatically when you're back online
+                Retrying automatically — keep the app open on a good signal
               </Text>
             </View>
           </View>

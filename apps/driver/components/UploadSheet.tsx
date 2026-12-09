@@ -4,14 +4,14 @@ import {
 } from "react-native";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
-import * as Print from "expo-print";
-import * as FileSystem from "expo-file-system/legacy";
-import * as ImageManipulator from "expo-image-manipulator";
 import DocumentScanner from "react-native-document-scanner-plugin";
 import { ScanLine, Camera, Image as ImageIcon, FileText, X, Check, Layers } from "lucide-react-native";
 import { uploadDocument, type DocumentKind } from "@/lib/api/documents";
 import { fetchOrgSettings } from "@/lib/api/orgSettings";
-import { enqueueUpload } from "@/lib/uploadQueue";
+import { enqueueUpload, drainQueue } from "@/lib/uploadQueue";
+import { isRetryableError, userFacingError } from "@/lib/railway";
+import { compressImage, imagesToPdf, buildFileName, extensionFor, baseNameFor } from "@/lib/uploadPrep";
+import { rememberCameraLaunch, forgetCameraLaunch } from "@/lib/cameraRecovery";
 import { useOnline } from "@/lib/useOnline";
 import { useQuery } from "@tanstack/react-query";
 import { useTheme } from "@/lib/ThemeProvider";
@@ -38,61 +38,7 @@ type Props = {
   onUploaded: () => void;
 };
 
-const MAX_TOTAL_BYTES = 3 * 1024 * 1024; // 3 MB final upload cap
-
-async function fileSize(uri: string): Promise<number> {
-  const info = await FileSystem.getInfoAsync(uri);
-  return info.exists && "size" in info ? (info.size ?? 0) : 0;
-}
-
-/**
- * Compress an image to fit under `targetBytes`.
- * Resizes to `maxWidth` first, then steps quality down until small enough.
- * Always re-encodes to JPEG — smaller than HEIC/PNG for photos.
- */
-async function compressImage(
-  uri: string,
-  opts: { targetBytes: number; maxWidth: number; force?: boolean } = {
-    targetBytes: MAX_TOTAL_BYTES, maxWidth: 2000,
-  },
-): Promise<{ uri: string; mimeType: string }> {
-  if (!opts.force) {
-    const initial = await fileSize(uri);
-    if (initial > 0 && initial <= opts.targetBytes) {
-      return { uri, mimeType: "image/jpeg" };
-    }
-  }
-  const qualities = [0.7, 0.55, 0.4, 0.3, 0.2];
-  let result = uri;
-  for (const q of qualities) {
-    const out = await ImageManipulator.manipulateAsync(
-      uri,
-      [{ resize: { width: opts.maxWidth } }],
-      { compress: q, format: ImageManipulator.SaveFormat.JPEG },
-    );
-    result = out.uri;
-    const size = await fileSize(result);
-    if (size > 0 && size <= opts.targetBytes) break;
-  }
-  return { uri: result, mimeType: "image/jpeg" };
-}
-
-/** Compress an image bound for a multi-page PDF — divides the 3MB cap by page count. */
-async function compressForPdfPage(uri: string, pageCount: number): Promise<{ uri: string; mimeType: string }> {
-  const perPageBytes = Math.max(Math.floor(MAX_TOTAL_BYTES / Math.max(pageCount, 1)) - 50_000, 200_000);
-  return compressImage(uri, { targetBytes: perPageBytes, maxWidth: 1600, force: true });
-}
-
-function buildFileName(kind: DocumentKind, loadNum: string | undefined, suffix: string, ext: string): string {
-  const safe = (s: string) => s.replace(/[^A-Za-z0-9_-]/g, "");
-  // Filename is just for display — storage path adds its own uniqueness, so we
-  // keep the visible name short. Optional suffix is only used when it adds info
-  // beyond the kind (e.g. carrying a Files-app filename forward).
-  const parts = [kind.toUpperCase(), loadNum ? safe(loadNum) : "", suffix && safe(suffix)].filter(Boolean);
-  return `${parts.join("_")}.${ext}`;
-}
-
-type Step = "idle" | "scanning" | "converting" | "uploading";
+type Step = "idle" | "scanning" | "preparing" | "converting" | "uploading";
 
 // Per-kind label + accent — these are the kinds drivers may upload.
 // rate_con and invoice are intentionally absent (dispatcher-only). The
@@ -146,200 +92,179 @@ export function UploadSheet({ eventId, loadNum, orgId, driverId, driverName, vis
     }
   }, [allowedKinds, kind]);
 
-  async function scanToPdf() {
+  /** Run a source handler; any error becomes an alert instead of a
+   *  silent no-op with the sheet stuck mid-step. */
+  async function guarded(title: string, fn: () => Promise<void>) {
     try {
-      setStep("scanning");
-      const { scannedImages } = await DocumentScanner.scanDocument({
-        croppedImageQuality: 90,
-      });
-      if (!scannedImages || scannedImages.length === 0) { setStep("idle"); return; }
-
-      setStep("converting");
-      // Compress each scanned page first so the resulting PDF stays under MAX_BYTES.
-      // Inline as base64 data URL — file:// URIs aren't resolved when the PDF renders.
-      const dataUrls = await Promise.all(
-        scannedImages.map(async (uri) => {
-          const compressed = await compressForPdfPage(uri, scannedImages.length);
-          const b64 = await FileSystem.readAsStringAsync(compressed.uri, { encoding: "base64" });
-          return `data:image/jpeg;base64,${b64}`;
-        }),
-      );
-      const pages = dataUrls
-        .map((url, i) =>
-          `<div class="page${i < dataUrls.length - 1 ? ' break' : ''}">` +
-          `<img src="${url}" />` +
-          `</div>`
-        )
-        .join("");
-      const html =
-        `<html><head><style>` +
-          `@page { margin: 0; size: letter; }` +
-          `html, body { margin: 0; padding: 0; height: 100%; }` +
-          `.page { width: 100vw; height: 100vh; display: flex; align-items: center; justify-content: center; overflow: hidden; }` +
-          `.break { page-break-after: always; }` +
-          `img { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; display: block; }` +
-        `</style></head><body>${pages}</body></html>`;
-      const { uri } = await Print.printToFileAsync({ html });
-      await doUpload(uri, buildFileName(kind, loadNum, "", "pdf"), "application/pdf");
+      await fn();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "";
-      if (msg.toLowerCase().includes("cancel")) { setStep("idle"); return; }
-      Alert.alert("Scan failed", "Could not scan the document. Please try again.");
+      if (!msg.toLowerCase().includes("cancel")) {
+        console.error(`UploadSheet ${title}:`, err);
+        Alert.alert(title, msg || "Something went wrong. Please try again.");
+      }
       setStep("idle");
     }
   }
 
-  async function handleCamera() {
+  const cameraContext = { eventId, orgId, driverId, driverName, kind, loadNum };
+
+  async function ensureCameraPermission(): Promise<boolean> {
     const { status } = await ImagePicker.requestCameraPermissionsAsync();
     if (status !== "granted") {
       Alert.alert("Permission needed", "Camera access is required to capture documents.");
-      return;
+      return false;
     }
-    const result = await ImagePicker.launchCameraAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images, quality: 0.9, allowsEditing: false,
+    return true;
+  }
+
+  const scanToPdf = () => guarded("Scan failed", async () => {
+    setStep("scanning");
+    const { scannedImages } = await DocumentScanner.scanDocument({
+      croppedImageQuality: 90,
     });
+    if (!scannedImages || scannedImages.length === 0) { setStep("idle"); return; }
+    setStep("converting");
+    const uri = await imagesToPdf(scannedImages);
+    await doUpload(uri, buildFileName(kind, loadNum, "", "pdf"), "application/pdf");
+  });
+
+  const handleCamera = () => guarded("Photo failed", async () => {
+    if (!(await ensureCameraPermission())) return;
+    // Saved so the photo can be recovered if Android kills the app
+    // while the camera is open (see lib/cameraRecovery.ts).
+    await rememberCameraLaunch({ ...cameraContext, flow: "photo", pages: [] });
+    let result: ImagePicker.ImagePickerResult;
+    try {
+      result = await ImagePicker.launchCameraAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images, quality: 0.9, allowsEditing: false,
+      });
+    } finally {
+      await forgetCameraLaunch();
+    }
     if (!result.canceled && result.assets[0]) {
+      setStep("preparing");
       const compressed = await compressImage(result.assets[0].uri);
       await doUpload(compressed.uri, buildFileName(kind, loadNum, "", "jpg"), compressed.mimeType);
     }
-  }
+  });
 
-  async function handleGallery() {
+  const handleGallery = () => guarded("Couldn't use that photo", async () => {
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ImagePicker.MediaTypeOptions.Images, quality: 0.9, allowsEditing: false,
     });
     if (!result.canceled && result.assets[0]) {
+      setStep("preparing");
       const compressed = await compressImage(result.assets[0].uri);
       await doUpload(compressed.uri, buildFileName(kind, loadNum, "", "jpg"), compressed.mimeType);
     }
-  }
+  });
 
-  async function handleFile() {
+  const handleFile = () => guarded("Couldn't use that file", async () => {
     const result = await DocumentPicker.getDocumentAsync({ type: ["application/pdf", "image/*"] });
     if (!result.canceled && result.assets[0]) {
       const a = result.assets[0];
       const isImage = (a.mimeType ?? "").startsWith("image/");
       let uri = a.uri;
       let mime = a.mimeType ?? "application/octet-stream";
+      let ext = extensionFor(a.name, a.mimeType);
       if (isImage) {
+        setStep("preparing");
         const compressed = await compressImage(a.uri);
         uri = compressed.uri;
         mime = compressed.mimeType;
+        ext = "jpg";
       }
-      const ext = (a.name.split(".").pop() ?? "bin").toLowerCase();
-      const base = a.name.replace(/\.[^.]+$/, "");
-      await doUpload(uri, buildFileName(kind, loadNum, base, ext), mime);
+      await doUpload(uri, buildFileName(kind, loadNum, baseNameFor(a.name, a.mimeType), ext), mime);
     }
-  }
+  });
 
-  async function multiPhotoToPdf() {
-    const { status } = await ImagePicker.requestCameraPermissionsAsync();
-    if (status !== "granted") {
-      Alert.alert("Permission needed", "Camera access is required to capture documents.");
-      return;
-    }
+  const multiPhotoToPdf = () => guarded("Couldn't build PDF", async () => {
+    if (!(await ensureCameraPermission())) return;
 
     const photoUris: string[] = [];
     let keepShooting = true;
-    while (keepShooting) {
-      const result = await ImagePicker.launchCameraAsync({
-        mediaTypes: ImagePicker.MediaTypeOptions.Images, quality: 0.85, allowsEditing: false,
-      });
-      if (result.canceled || !result.assets[0]) {
-        if (photoUris.length === 0) return; // cancelled before any capture
-        break;
-      }
-      photoUris.push(result.assets[0].uri);
+    try {
+      while (keepShooting) {
+        // Re-saved before every shot so the pages captured so far
+        // survive Android killing the app mid-capture.
+        await rememberCameraLaunch({ ...cameraContext, flow: "pages", pages: photoUris });
+        const result = await ImagePicker.launchCameraAsync({
+          mediaTypes: ImagePicker.MediaTypeOptions.Images, quality: 0.85, allowsEditing: false,
+        });
+        if (result.canceled || !result.assets[0]) {
+          if (photoUris.length === 0) return; // cancelled before any capture
+          break;
+        }
+        photoUris.push(result.assets[0].uri);
+        await rememberCameraLaunch({ ...cameraContext, flow: "pages", pages: photoUris });
 
-      keepShooting = await new Promise<boolean>((resolve) => {
-        Alert.alert(
-          `${photoUris.length} page${photoUris.length === 1 ? "" : "s"} captured`,
-          "Take another or finish?",
-          [
-            { text: "Finish",       onPress: () => resolve(false) },
-            { text: "Take another", onPress: () => resolve(true)  },
-          ],
-          { cancelable: false },
-        );
-      });
+        keepShooting = await new Promise<boolean>((resolve) => {
+          Alert.alert(
+            `${photoUris.length} page${photoUris.length === 1 ? "" : "s"} captured`,
+            "Take another or finish?",
+            [
+              { text: "Finish",       onPress: () => resolve(false) },
+              { text: "Take another", onPress: () => resolve(true)  },
+            ],
+            { cancelable: false },
+          );
+        });
+      }
+    } finally {
+      await forgetCameraLaunch();
     }
     if (photoUris.length === 0) return;
 
     setStep("converting");
-    try {
-      const dataUrls = await Promise.all(
-        photoUris.map(async (uri) => {
-          const compressed = await compressForPdfPage(uri, photoUris.length);
-          const b64 = await FileSystem.readAsStringAsync(compressed.uri, { encoding: "base64" });
-          return `data:image/jpeg;base64,${b64}`;
-        }),
-      );
-      const pages = dataUrls
-        .map((url, i) =>
-          `<div class="page${i < dataUrls.length - 1 ? " break" : ""}">` +
-          `<img src="${url}" />` +
-          `</div>`
-        )
-        .join("");
-      const html =
-        `<html><head><style>` +
-          `@page { margin: 0; size: letter; }` +
-          `html, body { margin: 0; padding: 0; height: 100%; }` +
-          `.page { width: 100vw; height: 100vh; display: flex; align-items: center; justify-content: center; overflow: hidden; }` +
-          `.break { page-break-after: always; }` +
-          `img { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; display: block; }` +
-        `</style></head><body>${pages}</body></html>`;
-      const { uri } = await Print.printToFileAsync({ html });
-      await doUpload(uri, buildFileName(kind, loadNum, "", "pdf"), "application/pdf");
-    } catch (err) {
-      Alert.alert("Failed", err instanceof Error ? err.message : "Could not build PDF");
-      setStep("idle");
-    }
+    const uri = await imagesToPdf(photoUris);
+    await doUpload(uri, buildFileName(kind, loadNum, "", "pdf"), "application/pdf");
+  });
+
+  async function queueForLater(fileUri: string, fileName: string, mimeType: string, title: string, message: string) {
+    await enqueueUpload({ fileUri, fileName, mimeType, eventId, orgId, driverId, driverName, kind });
+    Alert.alert(title, message);
+    onUploaded();
+    onClose();
   }
 
   async function doUpload(fileUri: string, fileName: string, mimeType: string) {
-    // Offline path: enqueue and exit. The file gets copied into the
-    // app's document directory (so iOS can't purge it from cache) and
-    // a NetInfo-driven drain in _layout.tsx picks it up on reconnect.
-    if (online === false) {
-      setStep("uploading");
+    setStep("uploading");
+    try {
+      // Offline path: enqueue and exit. The file gets copied into the
+      // app's document directory (so the OS can't purge it from cache)
+      // and the queue uploads it on reconnect.
+      if (online === false) {
+        try {
+          await queueForLater(fileUri, fileName, mimeType, "Saved for upload",
+            "You're offline — this document will upload automatically when you reconnect.");
+        } catch (err) {
+          Alert.alert("Save failed", err instanceof Error ? err.message : "Could not save for offline upload");
+        }
+        return;
+      }
       try {
-        await enqueueUpload({ fileUri, fileName, mimeType, eventId, orgId, driverId, driverName, kind });
-        Alert.alert(
-          "Saved for upload",
-          "You're offline — this document will upload automatically when you reconnect.",
-        );
+        await uploadDocument({ fileUri, fileName, mimeType, eventId, orgId, driverId, driverName, kind });
         onUploaded();
         onClose();
       } catch (err) {
-        Alert.alert("Save failed", err instanceof Error ? err.message : "Could not save for offline upload");
-      } finally {
-        setStep("idle");
-      }
-      return;
-    }
-    setStep("uploading");
-    try {
-      await uploadDocument({ fileUri, fileName, mimeType, eventId, orgId, driverId, driverName, kind });
-      onUploaded();
-      onClose();
-    } catch (err) {
-      // Fallback: if the live upload fails for a network-y reason
-      // (radio dropped between the online check and the request),
-      // queue it instead of leaving the driver to retry by hand.
-      const msg = err instanceof Error ? err.message : String(err);
-      const looksLikeNetwork = /network|fetch|timeout|connection|offline/i.test(msg);
-      if (looksLikeNetwork) {
-        try {
-          await enqueueUpload({ fileUri, fileName, mimeType, eventId, orgId, driverId, driverName, kind });
-          Alert.alert("Saved for upload", "Connection dropped — we'll retry automatically.");
-          onUploaded();
-          onClose();
-        } catch (qerr) {
-          Alert.alert("Upload failed", msg);
+        // Queue anything that might succeed later: no answer at all
+        // (signal dropped, timed out) or a temporary server error. The
+        // old check matched words in the error text, which missed
+        // timeouts and server errors and sent the driver back to retry
+        // by hand. A rejection that won't change (wrong file, load
+        // reassigned) is shown instead of queued forever.
+        if (isRetryableError(err)) {
+          try {
+            await queueForLater(fileUri, fileName, mimeType, "Saved for upload",
+              "The upload didn't go through — we've saved it and will keep retrying automatically.");
+            void drainQueue();
+          } catch {
+            Alert.alert("Upload failed", userFacingError(err));
+          }
+        } else {
+          Alert.alert("Upload failed", userFacingError(err, "The server didn't accept this file."));
         }
-      } else {
-        Alert.alert("Upload failed", msg);
       }
     } finally {
       setStep("idle");
@@ -349,6 +274,7 @@ export function UploadSheet({ eventId, loadNum, orgId, driverId, driverName, vis
   const busy = step !== "idle";
   const busyLabel =
     step === "scanning"   ? "Scanning…" :
+    step === "preparing"  ? "Preparing photo…" :
     step === "converting" ? "Building PDF…" :
     step === "uploading"  ? "Uploading…" : "";
 
