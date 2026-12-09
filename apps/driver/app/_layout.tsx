@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useRef } from "react";
 import { View, ActivityIndicator, AppState, type AppStateStatus } from "react-native";
 import { Stack, useRouter, useSegments } from "expo-router";
 import { focusManager, onlineManager } from "@tanstack/react-query";
@@ -62,11 +62,16 @@ onlineManager.setEventListener(setOnline => {
 function RootNavigator({ session }: { session: DriverSessionState }) {
   const segments = useSegments();
   const router = useRouter();
+  const shownProblem = useRef<string | null>(null);
 
   useEffect(() => {
-    const inAuth = segments[0] === "(auth)";
-    const onLogin = inAuth && segments[1] === "login";
-    const onNotFound = inAuth && segments[1] === "not-found";
+    // Typed routes narrow `segments` to the current route's shape, which
+    // rejects index 1 here; we only compare strings, so widen it.
+    const [group, screen] = segments as string[];
+    const inAuth = group === "(auth)";
+    const onLogin = inAuth && screen === "login";
+    const onNotFound = inAuth && screen === "not-found";
+    const onProblem = inAuth && screen === "sign-in-problem";
 
     if (session.status === "signed-out") {
       if (!onLogin) router.replace("/(auth)/login");
@@ -76,11 +81,21 @@ function RootNavigator({ session }: { session: DriverSessionState }) {
       if (!onNotFound) router.replace("/(auth)/not-found");
       return;
     }
+    if (session.status === "problem") {
+      // Re-replace when the reason changes (e.g. offline → server) so
+      // the screen's copy stays accurate.
+      if (!onProblem || shownProblem.current !== session.problem) {
+        shownProblem.current = session.problem;
+        router.replace({ pathname: "/(auth)/sign-in-problem", params: { reason: session.problem } });
+      }
+      return;
+    }
+    shownProblem.current = null;
     if (session.status === "matched") {
       if (inAuth) router.replace("/");
       return;
     }
-  }, [session.status, segments]);
+  }, [session.status, session.status === "problem" ? session.problem : null, segments]);
 
   return (
     <Stack screenOptions={{ headerShown: false }}>

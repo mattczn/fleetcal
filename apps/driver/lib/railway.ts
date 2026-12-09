@@ -12,7 +12,7 @@ import { supabase } from "@/lib/supabase";
 
 const BASE_URL = process.env.EXPO_PUBLIC_API_URL ?? "";
 
-class ApiError extends Error {
+export class ApiError extends Error {
   constructor(public status: number, public detail?: unknown) {
     const tail = typeof detail === "string"
       ? detail
@@ -68,19 +68,31 @@ async function req<T>(
   if (!BASE_URL) {
     throw new Error("EXPO_PUBLIC_API_URL not configured (apps/driver/.env.local)");
   }
-  const token = await getToken();
-  const headers: Record<string, string> = {
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-  };
   let payload: BodyInit | undefined;
+  const baseHeaders: Record<string, string> = {};
   if (init?.isFormData) {
     payload = body as BodyInit;
   } else if (body !== undefined) {
-    headers["Content-Type"] = "application/json";
+    baseHeaders["Content-Type"] = "application/json";
     payload = JSON.stringify(body);
   }
+  const send = (token: string | null) => fetch(`${BASE_URL}${path}`, {
+    method,
+    headers: { ...baseHeaders, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: payload,
+  });
 
-  const res = await fetch(`${BASE_URL}${path}`, { method, headers, body: payload });
+  const token = await getToken();
+  let res = await send(token);
+  // A 401 usually means the access token went stale while the app was
+  // backgrounded (Android can suspend the auto-refresh timer, and a
+  // skewed phone clock makes supabase-js think an expired token is
+  // still good). Force one refresh and retry before giving up.
+  if (res.status === 401 && token) {
+    const { data, error } = await supabase.auth.refreshSession();
+    const fresh = data.session?.access_token ?? null;
+    if (!error && fresh && fresh !== token) res = await send(fresh);
+  }
   if (!res.ok) {
     let detail: unknown;
     const text = await res.text();

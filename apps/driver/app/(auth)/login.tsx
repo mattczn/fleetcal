@@ -28,9 +28,14 @@ const SUPPORT_URL = "https://www.fleetcal.app/support";
 type Step = "phone" | "otp";
 
 /** Format raw input as a US phone number: "(801) 555-0001". Caps at 10
- *  digits; partial input formats progressively as the driver types. */
+ *  digits; partial input formats progressively as the driver types.
+ *
+ *  A leading country code "1" is dropped first. Android keyboards and
+ *  autofill commonly paste "+1 801 555 0001"; keeping the first 10
+ *  digits of that gave "1801555000" and the code went to a stranger.
+ *  No US area code starts with 0 or 1, so the strip is always safe. */
 function formatUSPhone(input: string): string {
-  const d = input.replace(/\D/g, "").slice(0, 10);
+  const d = input.replace(/\D/g, "").replace(/^1/, "").slice(0, 10);
   if (d.length === 0) return "";
   if (d.length < 4) return `(${d}`;
   if (d.length < 7) return `(${d.slice(0, 3)}) ${d.slice(3)}`;
@@ -133,10 +138,10 @@ export default function LoginScreen() {
                 placeholderTextColor={C.t4}
                 keyboardType="phone-pad"
                 textContentType="telephoneNumber"
+                autoComplete="tel"
                 value={phone}
                 onChangeText={(t) => setPhone(formatUSPhone(t))}
                 autoFocus
-                maxLength={14}
               />
 
               <TouchableOpacity
@@ -203,8 +208,13 @@ export default function LoginScreen() {
                 placeholderTextColor={C.t4}
                 keyboardType="number-pad"
                 textContentType="oneTimeCode"
+                // Android equivalent of oneTimeCode: lets the keyboard
+                // offer the code from the incoming SMS.
+                autoComplete="sms-otp"
                 value={otp}
-                onChangeText={setOtp}
+                // Keep digits only so a pasted "123-456" or "123 456"
+                // still fits the 6-character box.
+                onChangeText={(t) => setOtp(t.replace(/\D/g, "").slice(0, 6))}
                 maxLength={6}
                 autoFocus
               />
