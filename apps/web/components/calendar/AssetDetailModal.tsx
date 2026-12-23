@@ -47,6 +47,10 @@ interface Props {
    *  Motive driving_period id once data loads. Used when opening from
    *  a calendar movement card click. */
   initialMotivePeriodId?: number;
+  /** YYYY-MM-DD (calendar tz). When set, the modal opens on that single
+   *  day instead of the trailing 7-day window, so a click on an older
+   *  calendar day shows that day's movements. */
+  initialDate?: string;
 }
 
 const PRESETS = [
@@ -171,7 +175,7 @@ function rememberAssetRoute(key: string, result: google.maps.DirectionsResult): 
   assetRouteResultCache.set(key, result);
 }
 
-export default function AssetDetailModal({ asset, location, onClose, initialMotivePeriodId }: Props) {
+export default function AssetDetailModal({ asset, location, onClose, initialMotivePeriodId, initialDate }: Props) {
   // Gate the Timeline link on the org's performance module so orgs
   // without the module don't see a chip that leads to a 403.
   const { enabled: moduleEnabled } = useModules();
@@ -186,8 +190,8 @@ export default function AssetDetailModal({ asset, location, onClose, initialMoti
   const { calendarTimezone } = useCalendarStore();
 
   const [tab, setTab]                   = useState<Tab>('movements');
-  const [range, setRange]               = useState<RangeKey>('7d');
-  const [customDate, setCustomDate]     = useState<string>('');
+  const [range, setRange]               = useState<RangeKey>(initialDate ? 'custom' : '7d');
+  const [customDate, setCustomDate]     = useState<string>(initialDate ?? '');
   const [movements, setMovements]       = useState<MovementCard[]>([]);
   const [loading, setLoading]           = useState(false);
   const [error, setError]               = useState<string | null>(null);
@@ -276,7 +280,10 @@ export default function AssetDetailModal({ asset, location, onClose, initialMoti
     const dayInTz = (iso: string) => new Intl.DateTimeFormat('en-CA', {
       timeZone: calendarTimezone, year: 'numeric', month: '2-digit', day: '2-digit',
     }).format(new Date(iso));
-    return all.filter(c => dayInTz(c.startTime) === customDate);
+    // Same overlap rule as MovementCard (padded end included), so every
+    // block clickable on a calendar day is listed here. Drives that cross
+    // midnight show on both days.
+    return all.filter(c => dayInTz(c.startTime) <= customDate && dayInTz(c.displayEndTime) >= customDate);
   }, [movements, range, customDate, calendarTimezone]);
 
   // Mirror clusters into a ref so the keydown handler can see the

@@ -290,6 +290,7 @@ export default function CalendarColumn({ asset, compact = false, onSmartAssign }
           asset={asset}
           location={null}
           initialMotivePeriodId={openMovementId}
+          initialDate={dateStr}
           onClose={() => setOpenMovementId(null)}
         />
       )}
