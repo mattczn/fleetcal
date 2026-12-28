@@ -343,6 +343,8 @@ export default function ReleaseSpeedView() {
               {stats.windows.map(w => (
                 <WindowCard key={w.hours} w={w} />
               ))}
+              <Stat label={`Reviewed within ${RELEASE_GOAL_HOURS}h, last 30 days`} value={share(stats.last30.reviewedInTime, stats.last30.reviewDue)}
+                note={`${stats.last30.reviewedInTime} of ${stats.last30.reviewDue} loads released or flagged in time`} />
             </div>
 
             <Section title="Reviewed by, last 30 days">
@@ -410,9 +412,7 @@ export default function ReleaseSpeedView() {
                   </div>
                 </Section>
 
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                  <Stat label={`Reviewed within ${RELEASE_GOAL_HOURS}h`} value={share(stats.last30.reviewedInTime, stats.last30.reviewDue)}
-                    note={`${stats.last30.reviewedInTime} of ${stats.last30.reviewDue} loads released or flagged in time, last 30 days`} />
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
                   <Stat label="Delivery to POD uploaded" value={duration(stats.last30.medianDeliveryToPodHours)}
                     note="Median, loads released in the last 30 days" />
                   <Stat label="POD uploaded to released" value={duration(stats.last30.medianPodToReleaseHours)}

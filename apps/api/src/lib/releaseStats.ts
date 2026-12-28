@@ -29,7 +29,7 @@ import { getHosConfig } from "./hosService.js";
 import { supabase } from "./supabase.js";
 
 const HOUR_MS = 3_600_000;
-const WINDOW_HOURS = [24, 48, 72, 168];
+const WINDOW_HOURS = [24, 48, 168];
 const DAYS = 7;
 const WEEKS = 4;
 const MONTHS = 12;
