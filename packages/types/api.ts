@@ -4070,20 +4070,14 @@ export interface ReleasePeriodStat {
 }
 
 export interface UnreleasedLoad {
-  loadId:          string;
-  internalLoadId:  number | null;
-  loadNum:         string | null;
-  broker:          string | null;
-  drivers:         string[];
-  /** UTC instant of the scheduled final delivery. */
-  deliveredAt:     string;
+  /** Hours since the scheduled final delivery. */
   hoursOpen:       number;
   billable:        number;
   highValue:       boolean;
   /** No POD on file. Always false for TONU loads. */
   missingPod:      boolean;
-  /** Set while the load is flagged for a paperwork issue. */
-  flag:            { reason: string; note: string | null; flaggedAt: string | null; flaggedBy: string | null } | null;
+  /** Currently flagged for a paperwork issue. */
+  flagged:         boolean;
 }
 
 export interface ReleaseTrend {
@@ -4107,7 +4101,7 @@ export interface ReleaseStatsResponse {
   windows:     ReleaseWindowStat[];
   /** A problem load is one that was ever flagged; the rest are normal. */
   trend:       { all: ReleaseTrend; normal: ReleaseTrend; problem: ReleaseTrend };
-  /** Delivered, not released. High value first, then oldest first. */
+  /** Delivered, not released. */
   unreleased:  UnreleasedLoad[];
   /** Where the time goes, over loads released in the last 30 days. */
   last30: {

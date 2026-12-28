@@ -37,9 +37,8 @@ const MONTHS = 12;
 const ID_CHUNK = 100;
 
 const COLS =
-  "id,load_id,end,relay_role,leg_index,driver_name," +
-  "load:loads!inner(id,internal_load_id,load_num,broker,load_price,total_billable," +
-  "billing_status,is_tonu,verified_at,verified_by,flagged_reason,flagged_note,flagged_at,flagged_by,deleted_at)";
+  "id,load_id,end,relay_role," +
+  "load:loads!inner(id,load_price,total_billable,billing_status,is_tonu,verified_at,verified_by,deleted_at)";
 
 export interface PaperworkFlagRow {
   load_id:    string;
@@ -52,29 +51,19 @@ export interface ReleaseEventRow {
   load_id:     string;
   end:         string | null;
   relay_role:  string | null;
-  leg_index:   number | null;
-  driver_name: string | null;
   load: {
     id:               string;
-    internal_load_id: number | null;
-    load_num:         string | null;
-    broker:           string | null;
     load_price:       number | null;
     total_billable:   number | null;
     billing_status:   string | null;
     is_tonu:          boolean | null;
     verified_at:      string | null;
     verified_by:      string | null;
-    flagged_reason:   string | null;
-    flagged_note:     string | null;
-    flagged_at:       string | null;
-    flagged_by:       string | null;
   };
 }
 
 interface LoadFact {
   load:        ReleaseEventRow["load"];
-  drivers:     string[];
   deliveredMs: number | null;
   releasedMs:  number | null;
   /** First time the load was flagged; null = normal load. */
@@ -114,13 +103,12 @@ function toLoadFacts(rows: ReleaseEventRow[], firstFlagMs: Map<string, number>, 
     legsByLoad.set(r.load_id, legs);
   }
   return Array.from(legsByLoad.values(), legMap => {
-    const legs = [...legMap.values()].sort((a, b) => (a.leg_index ?? 0) - (b.leg_index ?? 0));
+    const legs = [...legMap.values()];
     const last = legs.find(l => l.relay_role === "delivery")
       ?? legs.reduce((a, b) => ((b.end ?? "") > (a.end ?? "") ? b : a));
     const load = legs[0].load;
     return {
       load,
-      drivers:     [...new Set(legs.map(l => l.driver_name).filter((n): n is string => !!n))],
       deliveredMs: localTextToMs(last.end, timeZone),
       // Flagging a released load puts it back on hold but leaves
       // verified_at behind, so the status decides.
@@ -224,26 +212,12 @@ export function computeReleaseStats(
   const unreleased: UnreleasedLoad[] = facts
     .filter(f => isOpen(f.load) && f.deliveredMs != null && f.deliveredMs <= nowMs)
     .map(f => ({
-      loadId:         f.load.id,
-      internalLoadId: f.load.internal_load_id,
-      loadNum:        f.load.load_num,
-      broker:         f.load.broker,
-      drivers:        f.drivers,
-      deliveredAt:    new Date(f.deliveredMs!).toISOString(),
       hoursOpen:      (nowMs - f.deliveredMs!) / HOUR_MS,
       billable:       f.billable,
       highValue:      f.billable > HIGH_VALUE_RELEASE_USD,
       missingPod:     !f.load.is_tonu && !firstPodMs.has(f.load.id),
-      flag:           f.load.billing_status === "on_hold"
-        ? {
-            reason:    f.load.flagged_reason ?? "other",
-            note:      f.load.flagged_note,
-            flaggedAt: f.load.flagged_at,
-            flaggedBy: f.load.flagged_by,
-          }
-        : null,
-    }))
-    .sort((a, b) => Number(b.highValue) - Number(a.highValue) || b.hoursOpen - a.hoursOpen);
+      flagged:        f.load.billing_status === "on_hold",
+    }));
 
   const last30 = releasedSince(30 * 24);
   const toPod: number[] = [];
@@ -329,9 +303,6 @@ export function computeReleaseStats(
 export async function getReleaseStats(orgId: string, now = new Date()): Promise<ReleaseStatsResponse> {
   const { timeZone } = await getHosConfig(orgId);
   const starts = periodStarts(now, timeZone);
-  const since = [starts.days[0], starts.weeks[0], starts.months[0]].sort()[0];
-  const [y, m, d] = since.split("-").map(Number);
-  const sinceInstant = zonedWallTimeToInstant(y, m, d, 0, 0, timeZone).toISOString();
   // Reviewed-in-time looks back 30 days plus the 24h goal. A day of slack
   // on each side keeps zone offsets from cutting anything off.
   const reviewFrom = localDateString(startOfLocalDayOffset(now, timeZone, -32), timeZone);
@@ -346,12 +317,53 @@ export async function getReleaseStats(orgId: string, now = new Date()): Promise<
     .neq("status", "cancelled")
     .is("load.deleted_at", null);
 
-  // Released loads and open loads each arrive with every leg. The third
+  // The month trend reaches back furthest, so its months cover every
+  // release the page needs. Paging is sequential, so a year read as one
+  // query takes seconds; one read per month runs side by side.
+  const monthStarts = starts.months.map(day => {
+    const [y, m, d] = day.split("-").map(Number);
+    return zonedWallTimeToInstant(y, m, d, 0, 0, timeZone);
+  });
+  const releasedByMonth = monthStarts.map((from, i) => {
+    const to = monthStarts[i + 1] as Date | undefined;
+    return {
+      to,
+      rows: fetchAllRows<ReleaseEventRow>("release-stats released", () => {
+        const q = base().gte("load.verified_at", from.toISOString());
+        return to ? q.lt("load.verified_at", to.toISOString()) : q;
+      }),
+    };
+  });
+  const open = fetchAllRows<ReleaseEventRow>("release-stats open", () => base().in("load.billing_status", ["pending", "on_hold"]));
+
+  // PODs need only the open loads and the last 30 days of releases, so
+  // they don't wait for the older months.
+  const cutoff30 = now.getTime() - 30 * 24 * HOUR_MS;
+  const fetchPods = async () => {
+    const recent = releasedByMonth.filter(r => !r.to || r.to.getTime() > cutoff30).map(r => r.rows);
+    const [openRows, ...recentRows] = await Promise.all([open, ...recent]);
+    const ids = [...new Set([
+      ...openRows.map(r => r.load_id),
+      ...recentRows.flat().filter(r => Date.parse(r.load.verified_at!) > cutoff30).map(r => r.load_id),
+    ])];
+    const chunks: string[][] = [];
+    for (let i = 0; i < ids.length; i += ID_CHUNK) chunks.push(ids.slice(i, i + ID_CHUNK));
+    return (await Promise.all(chunks.map(chunk =>
+      fetchAllRows<{ load_id: string; uploaded_at: string }>("release-stats pods", () => supabase
+        .from("load_documents")
+        .select("id,load_id,uploaded_at")
+        .eq("org_id", orgId)
+        .eq("kind", "pod")
+        .in("load_id", chunk)),
+    ))).flat();
+  };
+
+  // Released and open loads each arrive with every leg. The delivered read
   // adds recent deliveries that are neither (invoiced without a release),
   // so the delivered counts are complete.
-  const [releasedRows, openRows, deliveredRows, flags] = await Promise.all([
-    fetchAllRows<ReleaseEventRow>("release-stats released", () => base().gte("load.verified_at", sinceInstant)),
-    fetchAllRows<ReleaseEventRow>("release-stats open", () => base().in("load.billing_status", ["pending", "on_hold"])),
+  const [releasedRows, openRows, deliveredRows, flags, pods] = await Promise.all([
+    Promise.all(releasedByMonth.map(r => r.rows)).then(months => months.flat()),
+    open,
     fetchAllRows<ReleaseEventRow>("release-stats delivered", () => base().gte("end", reviewFrom).lt("end", endBefore)),
     // Not in the generated Database types yet.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -359,23 +371,9 @@ export async function getReleaseStats(orgId: string, now = new Date()): Promise<
       .from("load_paperwork_flags")
       .select("id,load_id,flagged_at,flagged_by")
       .eq("org_id", orgId)),
+    fetchPods(),
   ]);
 
-  const cutoff30 = now.getTime() - 30 * 24 * HOUR_MS;
-  const podLoadIds = [...new Set([
-    ...openRows.map(r => r.load_id),
-    ...releasedRows.filter(r => Date.parse(r.load.verified_at!) > cutoff30).map(r => r.load_id),
-  ])];
-  const chunks: string[][] = [];
-  for (let i = 0; i < podLoadIds.length; i += ID_CHUNK) chunks.push(podLoadIds.slice(i, i + ID_CHUNK));
-  const pods = (await Promise.all(chunks.map(ids =>
-    fetchAllRows<{ load_id: string; uploaded_at: string }>("release-stats pods", () => supabase
-      .from("load_documents")
-      .select("id,load_id,uploaded_at")
-      .eq("org_id", orgId)
-      .eq("kind", "pod")
-      .in("load_id", ids)),
-  ))).flat();
   const firstPodMs = new Map<string, number>();
   for (const p of pods) {
     const t = Date.parse(p.uploaded_at);

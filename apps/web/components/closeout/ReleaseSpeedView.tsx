@@ -72,11 +72,11 @@ const KINDS: { value: Kind; label: string }[] = [
 type ListFilter = 'all' | 'normal' | 'problem' | 'high' | 'missing' | 'ready';
 const FILTERS: { value: ListFilter; label: string; match: (l: UnreleasedLoad) => boolean }[] = [
   { value: 'all',     label: 'All waiting',             match: () => true },
-  { value: 'normal',  label: 'Normal, not reviewed yet', match: l => !l.flag },
-  { value: 'problem', label: 'Problem, flagged',         match: l => !!l.flag },
+  { value: 'normal',  label: 'Normal, not reviewed yet', match: l => !l.flagged },
+  { value: 'problem', label: 'Problem, flagged',         match: l => l.flagged },
   { value: 'high',    label: HIGH_VALUE_LABEL,          match: l => l.highValue },
   { value: 'missing', label: 'Missing POD',             match: l => l.missingPod },
-  { value: 'ready',   label: 'POD in, not released',    match: l => !l.missingPod && !l.flag },
+  { value: 'ready',   label: 'POD in, not released',    match: l => !l.missingPod && !l.flagged },
 ];
 
 const cardStyle: React.CSSProperties = {
@@ -302,6 +302,12 @@ export default function ReleaseSpeedView() {
           <div className="rounded-xl p-4 text-sm" style={{ background: '#fee2e2', color: '#991b1b', border: '1px solid #fecaca' }}>{error}</div>
         )}
 
+        {!stats && !error && (
+          <div className="flex items-center justify-center gap-2 text-[13px]" style={{ ...cardStyle, height: 380, color: 'var(--gc-text-3)' }}>
+            <Loader2 size={16} className="animate-spin" /> Loading release times
+          </div>
+        )}
+
         {stats && latest && (
           <>
             <Section title="Average time to release"
@@ -390,7 +396,7 @@ export default function ReleaseSpeedView() {
                           return (
                             <tr key={k} style={rowStyle}>
                               <td className={`${tdClass} font-semibold`}>{k === 'normal' ? 'Normal' : 'Problem'}</td>
-                              <td className={`${tdClass} text-right`}>{stats.unreleased.filter(l => (k === 'problem') === !!l.flag).length}</td>
+                              <td className={`${tdClass} text-right`}>{stats.unreleased.filter(l => (k === 'problem') === l.flagged).length}</td>
                               <td className={`${tdClass} text-right`}>{s.released}</td>
                               <td className={`${tdClass} text-right`}>{duration(s.deliveryToFlagHours)}</td>
                               <td className={`${tdClass} text-right`}>{duration(s.flagToReleaseHours)}</td>
