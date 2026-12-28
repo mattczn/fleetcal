@@ -21,7 +21,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { AlertTriangle, FileCheck2, Gauge, Loader2, Flag, CheckCircle2, Clock, Play, Check, Star, X, MessageSquare, Search, Info } from 'lucide-react';
+import { AlertTriangle, DollarSign, FileCheck2, Gauge, Loader2, Flag, CheckCircle2, Clock, Play, Check, Star, X, MessageSquare, Search, Info } from 'lucide-react';
 import { useCalendarStore } from '@/store/useCalendarStore';
 import { naiveNowInTz } from '@/lib/time-utils';
 import { useAuth, useUser } from '@clerk/nextjs';
@@ -105,7 +105,7 @@ const DEFAULT_COL_WIDTHS = {
   total:        120,
   billingStatus: 110,
   docs:         260,
-  flags:        80,
+  flags:        108,
   actions:      170,
 };
 
@@ -640,6 +640,15 @@ export default function CloseoutView() {
             </button>
           </FastTooltip>
           <NotesButton load={r} onOpen={() => setNotesTarget(r)} />
+          {tab !== 'released' && isHighValue(r) && (
+            <FastTooltip text={`Over ${moneyFmt.format(HIGH_VALUE_RELEASE_USD)}: release first`}>
+              <span role="img" aria-label={`Over ${moneyFmt.format(HIGH_VALUE_RELEASE_USD)}`}
+                className="inline-flex rounded-full p-1"
+                style={{ background: '#188038', border: '1px solid #188038', color: '#fff' }}>
+                <DollarSign size={11} strokeWidth={3} />
+              </span>
+            </FastTooltip>
+          )}
         </div>
       ),
     });
@@ -1199,7 +1208,7 @@ export default function CloseoutView() {
                 <Info size={11} /> What needs attention?
               </span>
             </FastTooltip>
-            <span>Loads over {moneyFmt.format(HIGH_VALUE_RELEASE_USD)} are listed first.</span>
+            <span>Loads over {moneyFmt.format(HIGH_VALUE_RELEASE_USD)} are tagged <strong style={{ color: '#188038' }}>$</strong> and listed first.</span>
           </div>
 
           {/* Bucket tiles per the Billing/Paperwork redesign handoff.
