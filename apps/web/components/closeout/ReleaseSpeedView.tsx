@@ -14,7 +14,7 @@ import { useAuth } from '@clerk/nextjs';
 import { ArrowLeft, ChevronDown, Gauge, Loader2 } from 'lucide-react';
 import {
   HIGH_VALUE_RELEASE_USD, RELEASE_AGE_BANDS, RELEASE_GOAL_HOURS,
-  type ReleaseAgeBand, type ReleasePeriodStat, type ReleaseStatsResponse, type UnreleasedLoad,
+  type ReleaseAgeBand, type ReleasePeriodStat, type ReleaseStatsResponse, type ReleaseWindowStat, type UnreleasedLoad,
 } from '@fleetcal/types';
 import AppShell from '@/components/nav/AppShell';
 import InfoDot from '@/components/ui/InfoDot';
@@ -128,6 +128,31 @@ function Stat({ label, value, note }: { label: string; value: string; note: stri
 const MET_GOAL = '#188038';
 const OVER_GOAL = '#e37400';
 
+/** Released against delivered over the same window. 100% or more means
+ *  releases are keeping up with deliveries. */
+function WindowCard({ w }: { w: ReleaseWindowStat }) {
+  const keepingUp = w.released >= w.delivered;
+  return (
+    <div style={cardStyle} className="px-4 py-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[12px] font-semibold" style={{ color: 'var(--gc-text-3)' }}>
+          Past {w.hours === 168 ? '7 days' : `${w.hours} hours`}
+        </span>
+        {w.delivered > 0 && (
+          <span className="text-[12px] font-bold" style={{ color: keepingUp ? '#137333' : '#b06000' }}>
+            {share(w.released, w.delivered)} · {keepingUp ? 'keeping up' : 'falling behind'}
+          </span>
+        )}
+      </div>
+      <div className="flex items-baseline gap-x-4 mt-0.5 whitespace-nowrap" style={{ color: 'var(--gc-text-1)' }}>
+        <span><span className="text-[26px] font-extrabold leading-tight">{w.released}</span> <span className="text-[12.5px]">released</span></span>
+        <span><span className="text-[26px] font-extrabold leading-tight">{w.delivered}</span> <span className="text-[12.5px]">delivered</span></span>
+      </div>
+      <div className="text-[12px]" style={{ color: 'var(--gc-text-3)' }}>{w.highValue} released {HIGH_VALUE_LABEL.toLowerCase()}</div>
+    </div>
+  );
+}
+
 /** Average time to release per period. The 24h goal runs from delivery,
  *  so it doesn't apply to problem loads, timed from when they're flagged. */
 function TrendChart({ stats, grain, problem }: { stats: ReleasePeriodStat[]; grain: Grain; problem: boolean }) {
@@ -151,7 +176,7 @@ function TrendChart({ stats, grain, problem }: { stats: ReleasePeriodStat[]; gra
                   {hoursText(s.avgHours)}
                 </span>
                 {s.avgHours != null && (
-                  <div style={{ width: 24, height: Math.max(2, (s.avgHours / max) * HEIGHT), background: color, borderRadius: '4px 4px 0 0' }} />
+                  <div style={{ width: '45%', maxWidth: 120, height: Math.max(2, (s.avgHours / max) * HEIGHT), background: color, borderRadius: '4px 4px 0 0' }} />
                 )}
               </div>
             );
@@ -260,7 +285,7 @@ export default function ReleaseSpeedView() {
 
   return (
     <AppShell title="Release speed" icon={Gauge}>
-      <div className="px-6 py-5 flex flex-col gap-4 w-full max-w-[1100px] mx-auto">
+      <div className="px-6 py-5 flex flex-col gap-4 w-full max-w-[1800px] mx-auto">
         <div className="flex items-center gap-3 text-[12.5px] flex-wrap" style={{ color: 'var(--gc-text-3)' }}>
           <Link href="/closeout" className="inline-flex items-center gap-1 font-semibold" style={{ color: 'var(--gc-blue)' }}>
             <ArrowLeft size={13} /> Paperwork
@@ -310,10 +335,7 @@ export default function ReleaseSpeedView() {
 
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
               {stats.windows.map(w => (
-                <Stat key={w.hours}
-                  label={`Released, past ${w.hours === 168 ? '7 days' : `${w.hours} hours`}`}
-                  value={String(w.released)}
-                  note={`${w.highValue} ${HIGH_VALUE_LABEL.toLowerCase()}`} />
+                <WindowCard key={w.hours} w={w} />
               ))}
             </div>
 

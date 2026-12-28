@@ -290,6 +290,8 @@ export function computeReleaseStats(
       return {
         hours,
         released:  mine.length,
+        delivered: facts.filter(f => f.deliveredMs != null
+          && f.deliveredMs <= nowMs && f.deliveredMs > nowMs - hours * HOUR_MS).length,
         highValue: mine.filter(f => f.billable > HIGH_VALUE_RELEASE_USD).length,
         avgHours:  mean(hoursOf(mine)),
       };
@@ -345,7 +347,8 @@ export async function getReleaseStats(orgId: string, now = new Date()): Promise<
     .is("load.deleted_at", null);
 
   // Released loads and open loads each arrive with every leg. The third
-  // adds recent deliveries that are neither (invoiced without a release).
+  // adds recent deliveries that are neither (invoiced without a release),
+  // so the delivered counts are complete.
   const [releasedRows, openRows, deliveredRows, flags] = await Promise.all([
     fetchAllRows<ReleaseEventRow>("release-stats released", () => base().gte("load.verified_at", sinceInstant)),
     fetchAllRows<ReleaseEventRow>("release-stats open", () => base().in("load.billing_status", ["pending", "on_hold"])),

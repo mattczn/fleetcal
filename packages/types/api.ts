@@ -4050,6 +4050,8 @@ export type PaperworkFlagReason = keyof typeof PAPERWORK_FLAG_LABELS;
 export interface ReleaseWindowStat {
   hours:        number;
   released:     number;
+  /** Loads delivered in the same window, released or not. */
+  delivered:    number;
   /** Released loads billing more than HIGH_VALUE_RELEASE_USD. */
   highValue:    number;
   avgHours:     number | null;
