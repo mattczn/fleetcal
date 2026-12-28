@@ -4032,7 +4032,7 @@ export const HIGH_VALUE_RELEASE_USD = 1000;
 /** Goal: release within this many hours of delivery. */
 export const RELEASE_GOAL_HOURS = 24;
 
-export const RELEASE_AGE_BANDS = ["0-24h", "24-48h", "48-72h", "3-7d", "7d+"] as const;
+export const RELEASE_AGE_BANDS = ["0-24h", "24-48h", "2-3d", "3-7d", "7d+"] as const;
 export type ReleaseAgeBand = typeof RELEASE_AGE_BANDS[number];
 
 /** Why a load was flagged. A flagged load is a "problem load". */

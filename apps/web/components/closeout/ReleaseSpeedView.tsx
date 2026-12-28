@@ -23,15 +23,12 @@ import { railway } from '@/lib/railway';
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
 const HIGH_VALUE_LABEL = `Over ${money.format(HIGH_VALUE_RELEASE_USD)}`;
 
+/** Hours up to 48, days beyond that: 36h, 3.5 days. */
 function duration(hours: number | null): string {
   if (hours == null) return '—';
   if (hours < 1) return '<1h';
-  return hours < 72 ? `${Math.round(hours)}h` : `${(hours / 24).toFixed(1)} days`;
-}
-
-/** Hours only, so periods compare at a glance. */
-function hoursText(hours: number | null): string {
-  return hours == null ? '—' : `${Math.round(hours)}h`;
+  const rounded = Math.round(hours);
+  return rounded <= 48 ? `${rounded}h` : `${Number((hours / 24).toFixed(1))} days`;
 }
 
 function share(part: number, whole: number): string {
@@ -41,7 +38,7 @@ function share(part: number, whole: number): string {
 function bandOf(hours: number): ReleaseAgeBand {
   if (hours <= 24) return '0-24h';
   if (hours <= 48) return '24-48h';
-  if (hours <= 72) return '48-72h';
+  if (hours <= 72) return '2-3d';
   return hours <= 168 ? '3-7d' : '7d+';
 }
 
@@ -172,8 +169,8 @@ function TrendChart({ stats, grain, problem }: { stats: ReleasePeriodStat[]; gra
               <div key={s.start} className="flex-1 h-full flex flex-col items-center justify-end rounded-t-lg"
                 onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}
                 style={{ background: hover === i ? 'var(--gc-hover)' : 'transparent' }}>
-                <span className="text-[13px] font-extrabold tabular-nums" style={{ color: s.avgHours == null ? 'var(--gc-text-3)' : 'var(--gc-text-1)' }}>
-                  {hoursText(s.avgHours)}
+                <span className="text-[13px] font-extrabold tabular-nums whitespace-nowrap" style={{ color: s.avgHours == null ? 'var(--gc-text-3)' : 'var(--gc-text-1)' }}>
+                  {duration(s.avgHours)}
                 </span>
                 {s.avgHours != null && (
                   <div style={{ width: '45%', maxWidth: 120, height: Math.max(2, (s.avgHours / max) * HEIGHT), background: color, borderRadius: '4px 4px 0 0' }} />
@@ -202,7 +199,7 @@ function TrendChart({ stats, grain, problem }: { stats: ReleasePeriodStat[]; gra
           <span style={{ color: 'var(--gc-text-2)' }}>
             <strong>{hover === stats.length - 1 ? CURRENT_LABEL[grain] : periodLabel(shown.start, grain)}</strong>: {shown.released} released
             {!problem && shown.released > 0 && <>, {share(shown.withinGoal, shown.released)} within {RELEASE_GOAL_HOURS}h</>}
-            {shown.medianHours != null && <>, median {hoursText(shown.medianHours)}</>}
+            {shown.medianHours != null && <>, median {duration(shown.medianHours)}</>}
           </span>
         ) : problem ? 'Timed from when the load was flagged.' : (
           <>
@@ -323,7 +320,7 @@ export default function ReleaseSpeedView() {
               </>}>
               <div className="px-5 pb-4 flex items-baseline gap-2.5 flex-wrap">
                 {latest.avgHours != null && (
-                  <span className="text-[44px] font-extrabold leading-none" style={{ color: 'var(--gc-text-1)' }}>{hoursText(latest.avgHours)}</span>
+                  <span className="text-[44px] font-extrabold leading-none" style={{ color: 'var(--gc-text-1)' }}>{duration(latest.avgHours)}</span>
                 )}
                 <span className="text-[14px]" style={{ color: 'var(--gc-text-2)' }}>
                   {latest.avgHours == null
@@ -332,7 +329,7 @@ export default function ReleaseSpeedView() {
                   {latest.avgHours != null && kind !== 'problem' && (
                     latest.avgHours <= RELEASE_GOAL_HOURS
                       ? <strong style={{ color: '#137333' }}> · on goal</strong>
-                      : <strong style={{ color: '#b06000' }}> · {hoursText(latest.avgHours - RELEASE_GOAL_HOURS)} over goal</strong>
+                      : <strong style={{ color: '#b06000' }}> · {duration(latest.avgHours - RELEASE_GOAL_HOURS)} over goal</strong>
                   )}
                 </span>
               </div>
@@ -340,11 +337,11 @@ export default function ReleaseSpeedView() {
             </Section>
 
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <Stat label={`Reviewed within ${RELEASE_GOAL_HOURS}h, last 30 days`} value={share(stats.last30.reviewedInTime, stats.last30.reviewDue)}
+                note={`${stats.last30.reviewedInTime} of ${stats.last30.reviewDue} loads released or flagged in time`} />
               {stats.windows.map(w => (
                 <WindowCard key={w.hours} w={w} />
               ))}
-              <Stat label={`Reviewed within ${RELEASE_GOAL_HOURS}h, last 30 days`} value={share(stats.last30.reviewedInTime, stats.last30.reviewDue)}
-                note={`${stats.last30.reviewedInTime} of ${stats.last30.reviewDue} loads released or flagged in time`} />
             </div>
 
             <Section title="Reviewed by, last 30 days">
@@ -361,7 +358,7 @@ export default function ReleaseSpeedView() {
                       <td className={`${tdClass} font-semibold`}>{p.name}</td>
                       <td className={`${tdClass} text-right`}>{p.released}</td>
                       <td className={`${tdClass} text-right`}>{p.flagged}</td>
-                      <td className={`${tdClass} text-right`}>{hoursText(p.avgHours)}</td>
+                      <td className={`${tdClass} text-right`}>{duration(p.avgHours)}</td>
                       <td className={`${tdClass} text-right`}>{share(p.withinGoal, p.released)}</td>
                     </tr>
                   ))}
