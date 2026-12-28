@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@clerk/nextjs';
-import { ArrowLeft, Gauge, Loader2 } from 'lucide-react';
+import { ArrowLeft, ChevronDown, Gauge, Loader2 } from 'lucide-react';
 import {
   HIGH_VALUE_RELEASE_USD, RELEASE_AGE_BANDS, RELEASE_GOAL_HOURS, PAPERWORK_FLAG_LABELS,
   type ReleaseAgeBand, type ReleasePeriodStat, type ReleaseStatsResponse, type UnreleasedLoad,
@@ -46,18 +46,20 @@ function bandOf(hours: number): ReleaseAgeBand {
 }
 
 type Grain = 'days' | 'weeks' | 'months';
-const GRAINS: { value: Grain; label: string; unit: string }[] = [
-  { value: 'days',   label: 'Day',   unit: 'day' },
-  { value: 'weeks',  label: 'Week',  unit: 'week' },
-  { value: 'months', label: 'Month', unit: 'month' },
+const GRAINS: { value: Grain; label: string }[] = [
+  { value: 'days',   label: 'Day' },
+  { value: 'weeks',  label: 'Week' },
+  { value: 'months', label: 'Month' },
 ];
+const CURRENT_LABEL: Record<Grain, string> = { days: 'Today', weeks: 'This week', months: 'This month' };
 
 function periodLabel(start: string, grain: Grain): string {
-  return new Date(`${start}T00:00:00Z`).toLocaleDateString('en-US', {
+  const text = new Date(`${start}T00:00:00Z`).toLocaleDateString('en-US', {
     timeZone: 'UTC', month: 'short',
-    ...(grain === 'months' ? { year: 'numeric' } : { day: 'numeric' }),
+    ...(grain === 'months' ? {} : { day: 'numeric' }),
     ...(grain === 'days' ? { weekday: 'short' } : {}),
   });
+  return grain === 'weeks' ? `Week of ${text}` : text;
 }
 
 type Kind = 'all' | 'normal' | 'problem';
@@ -127,55 +129,69 @@ function Stat({ label, value, note }: { label: string; value: string; note: stri
   );
 }
 
+const MET_GOAL = '#188038';
+const OVER_GOAL = '#e37400';
+
 /** Average time to release per period. The 24h goal runs from delivery,
  *  so it doesn't apply to problem loads, timed from when they're flagged. */
 function TrendChart({ stats, grain, problem }: { stats: ReleasePeriodStat[]; grain: Grain; problem: boolean }) {
   const [hover, setHover] = useState<number | null>(null);
-  const HEIGHT = 170;
-  const max = Math.max(RELEASE_GOAL_HOURS * 2, ...stats.map(s => s.avgHours ?? 0)) * 1.12;
-  const goalY = (RELEASE_GOAL_HOURS / max) * HEIGHT;
+  const HEIGHT = 220;
+  // Headroom above the tallest bar for its label.
+  const max = Math.max(RELEASE_GOAL_HOURS * 2, ...stats.map(s => s.avgHours ?? 0)) * 1.15;
+  const goalTop = HEIGHT - (RELEASE_GOAL_HOURS / max) * HEIGHT;
   const shown = hover == null ? null : stats[hover];
   return (
-    <div className="px-4 pb-3">
-      <div className="text-[12px] h-5" style={{ color: 'var(--gc-text-2)' }} aria-live="polite">
-        {shown
-          ? <><strong>{periodLabel(shown.start, grain)}</strong>: {hoursText(shown.avgHours)} average, {shown.released} released{!problem && <>, {share(shown.withinGoal, shown.released)} within {RELEASE_GOAL_HOURS}h</>}</>
-          : `Average time from ${problem ? 'being flagged' : 'delivery'} to release. Hover a bar for details.`}
-      </div>
-      <div className="relative mt-2 pr-20">
-        <div className="relative flex items-end" style={{ height: HEIGHT, borderBottom: '1px solid var(--gc-border)' }}>
+    <div className="px-5 pb-5">
+      <div className="relative" style={{ paddingRight: problem ? 0 : 72 }}>
+        <div className="flex items-end" style={{ height: HEIGHT, borderBottom: '1px solid var(--gc-border)' }}>
+          {stats.map((s, i) => {
+            const color = problem ? 'var(--gc-blue)' : (s.avgHours ?? 0) <= RELEASE_GOAL_HOURS ? MET_GOAL : OVER_GOAL;
+            return (
+              <div key={s.start} className="flex-1 h-full flex flex-col items-center justify-end rounded-t-lg"
+                onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}
+                style={{ background: hover === i ? 'var(--gc-hover)' : 'transparent' }}>
+                <span className="text-[13px] font-extrabold tabular-nums" style={{ color: s.avgHours == null ? 'var(--gc-text-3)' : 'var(--gc-text-1)' }}>
+                  {hoursText(s.avgHours)}
+                </span>
+                {s.avgHours != null && (
+                  <div style={{ width: 24, height: Math.max(2, (s.avgHours / max) * HEIGHT), background: color, borderRadius: '4px 4px 0 0' }} />
+                )}
+              </div>
+            );
+          })}
+        </div>
+        {!problem && (
+          <div className="absolute left-0 right-0 pointer-events-none" style={{ top: goalTop, borderTop: '1.5px dashed var(--gc-text-3)' }}>
+            <span className="absolute right-0 -top-5 text-[12px] font-bold" style={{ color: 'var(--gc-text-2)' }}>
+              Goal {RELEASE_GOAL_HOURS}h
+            </span>
+          </div>
+        )}
+        <div className="flex mt-1.5">
           {stats.map((s, i) => (
-            <div key={s.start} className="flex-1 h-full flex flex-col items-center justify-end"
-              onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}
-              style={{ background: hover === i ? 'var(--gc-hover)' : 'transparent' }}>
-              {s.avgHours != null && (
-                <>
-                  {i === stats.length - 1 && (
-                    <span className="text-[11px] font-bold whitespace-nowrap" style={{ color: 'var(--gc-text-1)' }}>
-                      {hoursText(s.avgHours)}
-                    </span>
-                  )}
-                  <div style={{
-                    width: '60%', maxWidth: 24, height: Math.max(2, (s.avgHours / max) * HEIGHT),
-                    background: 'var(--gc-blue)', borderRadius: '4px 4px 0 0',
-                  }} />
-                </>
-              )}
+            <div key={s.start} className="flex-1 text-center text-[11.5px]" style={{ color: 'var(--gc-text-3)', fontWeight: i === stats.length - 1 ? 700 : 400 }}>
+              {i === stats.length - 1 ? CURRENT_LABEL[grain] : periodLabel(s.start, grain)}
             </div>
           ))}
         </div>
-        {!problem && <div className="absolute left-0 right-0 pointer-events-none" style={{ top: HEIGHT - goalY, borderTop: '1.5px dashed var(--gc-text-3)' }}>
-          <span className="absolute right-0 -top-5 text-[11px] font-semibold" style={{ color: 'var(--gc-text-2)' }}>
-            Goal {RELEASE_GOAL_HOURS}h
+      </div>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-3 text-[12px]" style={{ color: 'var(--gc-text-3)', minHeight: 18 }}>
+        {shown ? (
+          <span style={{ color: 'var(--gc-text-2)' }}>
+            <strong>{hover === stats.length - 1 ? CURRENT_LABEL[grain] : periodLabel(shown.start, grain)}</strong>: {shown.released} released
+            {!problem && shown.released > 0 && <>, {share(shown.withinGoal, shown.released)} within {RELEASE_GOAL_HOURS}h</>}
+            {shown.medianHours != null && <>, median {hoursText(shown.medianHours)}</>}
           </span>
-        </div>}
-        <div className="flex mt-1">
-          {stats.map(s => (
-            <div key={s.start} className="flex-1 text-center text-[10.5px]" style={{ color: 'var(--gc-text-3)' }}>
-              {periodLabel(s.start, grain)}
-            </div>
-          ))}
-        </div>
+        ) : problem ? 'Timed from when the load was flagged.' : (
+          <>
+            {[[MET_GOAL, 'Met goal'], [OVER_GOAL, 'Over goal']].map(([c, label]) => (
+              <span key={label} className="inline-flex items-center gap-1.5">
+                <span style={{ width: 9, height: 9, borderRadius: 2, background: c }} /> {label}
+              </span>
+            ))}
+          </>
+        )}
       </div>
     </div>
   );
@@ -260,6 +276,7 @@ export default function ReleaseSpeedView() {
   const [loading, setLoading] = useState(true);
   const [grain, setGrain] = useState<Grain>('weeks');
   const [kind, setKind] = useState<Kind>('all');
+  const [showDetails, setShowDetails] = useState(false);
   const [filter, setFilter] = useState<ListFilter>('all');
 
   const load = useCallback(async () => {
@@ -285,11 +302,11 @@ export default function ReleaseSpeedView() {
   }, [stats, filter]);
 
   const periods = stats?.trend[kind][grain] ?? [];
-  const unit = GRAINS.find(g => g.value === grain)!.unit;
+  const latest = periods.at(-1);
 
   return (
     <AppShell title="Release speed" icon={Gauge}>
-      <div className="px-6 py-5 flex flex-col gap-4">
+      <div className="px-6 py-5 flex flex-col gap-4 w-full max-w-[1100px] mx-auto">
         <div className="flex items-center gap-3 text-[12.5px] flex-wrap" style={{ color: 'var(--gc-text-3)' }}>
           <Link href="/closeout" className="inline-flex items-center gap-1 font-semibold" style={{ color: 'var(--gc-blue)' }}>
             <ArrowLeft size={13} /> Paperwork
@@ -306,66 +323,10 @@ export default function ReleaseSpeedView() {
           <div className="rounded-xl p-4 text-sm" style={{ background: '#fee2e2', color: '#991b1b', border: '1px solid #fecaca' }}>{error}</div>
         )}
 
-        {stats && (
+        {stats && latest && (
           <>
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-              {stats.windows.map(w => (
-                <Stat key={w.hours}
-                  label={`Released, past ${w.hours === 168 ? '7 days' : `${w.hours} hours`}`}
-                  value={String(w.released)}
-                  note={`${w.highValue} ${HIGH_VALUE_LABEL.toLowerCase()} · ${duration(w.avgHours)} average`} />
-              ))}
-            </div>
-
-            <Section title="Normal vs problem loads, last 30 days"
-              info={<>A problem load is one that was flagged for a paperwork issue. It stays one after it&rsquo;s fixed. Times are medians over loads released in the last 30 days. Flags are recorded from Dec 28, 2026 on.</>}>
-              <div className="overflow-x-auto">
-                <table className="w-full tabular-nums" style={{ color: 'var(--gc-text-1)' }}>
-                  <thead>
-                    <tr style={{ color: 'var(--gc-text-3)' }}>
-                      <th className={`${thClass} text-left`}>Type</th>
-                      {['Waiting now', 'Released', 'Delivery to flagged', 'Flagged to released', 'Delivery to released', `Within ${RELEASE_GOAL_HOURS}h`].map(h => (
-                        <th key={h} className={`${thClass} text-right`}>{h}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(['normal', 'problem'] as const).map(k => {
-                      const s = stats.last30[k];
-                      return (
-                        <tr key={k} style={rowStyle}>
-                          <td className={`${tdClass} font-semibold`}>{k === 'normal' ? 'Normal' : 'Problem'}</td>
-                          <td className={`${tdClass} text-right`}>{stats.unreleased.filter(l => (k === 'problem') === !!l.flag).length}</td>
-                          <td className={`${tdClass} text-right`}>{s.released}</td>
-                          <td className={`${tdClass} text-right`}>{duration(s.deliveryToFlagHours)}</td>
-                          <td className={`${tdClass} text-right`}>{duration(s.flagToReleaseHours)}</td>
-                          <td className={`${tdClass} text-right font-bold`}>{duration(s.deliveryToReleaseHours)}</td>
-                          <td className={`${tdClass} text-right`}>{share(s.withinGoal, s.released)}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </Section>
-
-            <Section title="Waiting to be released"
-              info="Delivered loads not yet released for billing, by time since the scheduled final delivery. TONU loads never count as missing a POD.">
-              <AgingTable loads={stats.unreleased} />
-            </Section>
-
-            <Section title="Release these next"
-              info={`${HIGH_VALUE_LABEL} first, then longest waiting.`}
-              right={FILTERS.map(f => (
-                <Chip key={f.value} active={filter === f.value} onClick={() => setFilter(f.value)}>
-                  {f.label} ({stats.unreleased.filter(f.match).length})
-                </Chip>
-              ))}>
-              <LoadList loads={listed} />
-            </Section>
-
-            <Section title={`Average time to release by ${unit}`}
-              info="Grouped by the date a load was released, so clearing a backlog raises that period's average. Half of loads were released faster than the median. Weeks run Saturday to Friday."
+            <Section title="Average time to release"
+              info="Delivery to release, grouped by the date a load was released. Clearing a backlog raises that period's average. Problem loads are timed from when they were flagged. Weeks run Saturday to Friday."
               right={<>
                 {KINDS.map(k => (
                   <Chip key={k.value} active={kind === k.value} onClick={() => setKind(k.value)}>{k.label}</Chip>
@@ -375,42 +336,31 @@ export default function ReleaseSpeedView() {
                   <Chip key={g.value} active={grain === g.value} onClick={() => setGrain(g.value)}>{g.label}</Chip>
                 ))}
               </>}>
-              <TrendChart key={`${kind}-${grain}`} stats={periods} grain={grain} problem={kind === 'problem'} />
-              <div className="overflow-x-auto">
-                <table className="w-full tabular-nums" style={{ color: 'var(--gc-text-1)' }}>
-                  <thead>
-                    <tr style={{ color: 'var(--gc-text-3)' }}>
-                      <th className={`${thClass} text-left`}>{grain === 'weeks' ? 'Week of' : unit}</th>
-                      {['Delivered', 'Released', 'Average', 'Median', ...(kind === 'problem' ? [] : [`Within ${RELEASE_GOAL_HOURS}h`])].map(h => (
-                        <th key={h} className={`${thClass} text-right`}>{h}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {[...periods].reverse().map(p => (
-                      <tr key={p.start} style={rowStyle}>
-                        <td className={`${tdClass} font-semibold`}>{periodLabel(p.start, grain)}</td>
-                        <td className={`${tdClass} text-right`}>{p.delivered}</td>
-                        <td className={`${tdClass} text-right`}>{p.released}</td>
-                        <td className={`${tdClass} text-right font-bold`}>{hoursText(p.avgHours)}</td>
-                        <td className={`${tdClass} text-right`}>{hoursText(p.medianHours)}</td>
-                        {kind !== 'problem' && <td className={`${tdClass} text-right`}>{share(p.withinGoal, p.released)}</td>}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+              <div className="px-5 pb-4 flex items-baseline gap-2.5 flex-wrap">
+                {latest.avgHours != null && (
+                  <span className="text-[44px] font-extrabold leading-none" style={{ color: 'var(--gc-text-1)' }}>{hoursText(latest.avgHours)}</span>
+                )}
+                <span className="text-[14px]" style={{ color: 'var(--gc-text-2)' }}>
+                  {latest.avgHours == null
+                    ? `No ${kind === 'all' ? '' : `${kind} `}loads released ${CURRENT_LABEL[grain].toLowerCase()} yet`
+                    : `average ${CURRENT_LABEL[grain].toLowerCase()}`}
+                  {latest.avgHours != null && kind !== 'problem' && (
+                    latest.avgHours <= RELEASE_GOAL_HOURS
+                      ? <strong style={{ color: '#137333' }}> · on goal</strong>
+                      : <strong style={{ color: '#b06000' }}> · {hoursText(latest.avgHours - RELEASE_GOAL_HOURS)} over goal</strong>
+                  )}
+                </span>
               </div>
+              <TrendChart key={`${kind}-${grain}`} stats={periods} grain={grain} problem={kind === 'problem'} />
             </Section>
 
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-              <Stat label={`Reviewed within ${RELEASE_GOAL_HOURS}h`} value={share(stats.last30.reviewedInTime, stats.last30.reviewDue)}
-                note={`${stats.last30.reviewedInTime} of ${stats.last30.reviewDue} loads released or flagged in time, last 30 days`} />
-              <Stat label="Delivery to POD uploaded" value={duration(stats.last30.medianDeliveryToPodHours)}
-                note="Median, loads released in the last 30 days" />
-              <Stat label="POD uploaded to released" value={duration(stats.last30.medianPodToReleaseHours)}
-                note="Median, loads released in the last 30 days" />
-              <Stat label="Released with no POD on file" value={String(stats.last30.releasedWithoutPod)}
-                note={`Of ${stats.last30.released} released in the last 30 days, TONU excluded`} />
+              {stats.windows.map(w => (
+                <Stat key={w.hours}
+                  label={`Released, past ${w.hours === 168 ? '7 days' : `${w.hours} hours`}`}
+                  value={String(w.released)}
+                  note={`${w.highValue} ${HIGH_VALUE_LABEL.toLowerCase()}`} />
+              ))}
             </div>
 
             <Section title="Reviewed by, last 30 days">
@@ -427,13 +377,84 @@ export default function ReleaseSpeedView() {
                       <td className={`${tdClass} font-semibold`}>{p.name}</td>
                       <td className={`${tdClass} text-right`}>{p.released}</td>
                       <td className={`${tdClass} text-right`}>{p.flagged}</td>
-                      <td className={`${tdClass} text-right`}>{duration(p.avgHours)}</td>
+                      <td className={`${tdClass} text-right`}>{hoursText(p.avgHours)}</td>
                       <td className={`${tdClass} text-right`}>{share(p.withinGoal, p.released)}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </Section>
+
+            <button onClick={() => setShowDetails(v => !v)} aria-expanded={showDetails}
+              className="flex items-center gap-2 px-4 py-3 text-left" style={cardStyle}>
+              <ChevronDown size={16} style={{ color: 'var(--gc-text-3)', transform: showDetails ? 'none' : 'rotate(-90deg)' }} />
+              <span className="text-[14px] font-extrabold" style={{ color: 'var(--gc-text-1)' }}>Loads waiting and paperwork details</span>
+              <span className="ml-auto text-[12.5px]" style={{ color: 'var(--gc-text-3)' }}>
+                {stats.unreleased.length} waiting · {stats.unreleased.filter(l => l.missingPod).length} missing POD
+              </span>
+            </button>
+
+            {showDetails && (
+              <>
+                <Section title="Release these next"
+                  info={`${HIGH_VALUE_LABEL} first, then longest waiting.`}
+                  right={FILTERS.map(f => (
+                    <Chip key={f.value} active={filter === f.value} onClick={() => setFilter(f.value)}>
+                      {f.label} ({stats.unreleased.filter(f.match).length})
+                    </Chip>
+                  ))}>
+                  <LoadList loads={listed} />
+                </Section>
+
+                <Section title="Waiting to be released"
+                  info="Delivered loads not yet released for billing, by time since the scheduled final delivery. TONU loads never count as missing a POD.">
+                  <AgingTable loads={stats.unreleased} />
+                </Section>
+
+                <Section title="Normal vs problem loads, last 30 days"
+                  info={<>A problem load is one that was flagged for a paperwork issue. It stays one after it&rsquo;s fixed. Times are medians over loads released in the last 30 days. Flags are recorded from Dec 28, 2026 on.</>}>
+                  <div className="overflow-x-auto">
+                    <table className="w-full tabular-nums" style={{ color: 'var(--gc-text-1)' }}>
+                      <thead>
+                        <tr style={{ color: 'var(--gc-text-3)' }}>
+                          <th className={`${thClass} text-left`}>Type</th>
+                          {['Waiting now', 'Released', 'Delivery to flagged', 'Flagged to released', 'Delivery to released', `Within ${RELEASE_GOAL_HOURS}h`].map(h => (
+                            <th key={h} className={`${thClass} text-right`}>{h}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(['normal', 'problem'] as const).map(k => {
+                          const s = stats.last30[k];
+                          return (
+                            <tr key={k} style={rowStyle}>
+                              <td className={`${tdClass} font-semibold`}>{k === 'normal' ? 'Normal' : 'Problem'}</td>
+                              <td className={`${tdClass} text-right`}>{stats.unreleased.filter(l => (k === 'problem') === !!l.flag).length}</td>
+                              <td className={`${tdClass} text-right`}>{s.released}</td>
+                              <td className={`${tdClass} text-right`}>{duration(s.deliveryToFlagHours)}</td>
+                              <td className={`${tdClass} text-right`}>{duration(s.flagToReleaseHours)}</td>
+                              <td className={`${tdClass} text-right font-bold`}>{duration(s.deliveryToReleaseHours)}</td>
+                              <td className={`${tdClass} text-right`}>{share(s.withinGoal, s.released)}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </Section>
+
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                  <Stat label={`Reviewed within ${RELEASE_GOAL_HOURS}h`} value={share(stats.last30.reviewedInTime, stats.last30.reviewDue)}
+                    note={`${stats.last30.reviewedInTime} of ${stats.last30.reviewDue} loads released or flagged in time, last 30 days`} />
+                  <Stat label="Delivery to POD uploaded" value={duration(stats.last30.medianDeliveryToPodHours)}
+                    note="Median, loads released in the last 30 days" />
+                  <Stat label="POD uploaded to released" value={duration(stats.last30.medianPodToReleaseHours)}
+                    note="Median, loads released in the last 30 days" />
+                  <Stat label="Released with no POD on file" value={String(stats.last30.releasedWithoutPod)}
+                    note={`Of ${stats.last30.released} released in the last 30 days, TONU excluded`} />
+                </div>
+              </>
+            )}
           </>
         )}
       </div>

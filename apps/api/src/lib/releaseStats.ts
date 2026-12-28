@@ -30,9 +30,9 @@ import { supabase } from "./supabase.js";
 
 const HOUR_MS = 3_600_000;
 const WINDOW_HOURS = [24, 48, 72, 168];
-const DAYS = 14;
-const WEEKS = 12;
-const MONTHS = 6;
+const DAYS = 7;
+const WEEKS = 4;
+const MONTHS = 12;
 /** Keeps `.in()` filters well under PostgREST's URL length limit. */
 const ID_CHUNK = 100;
 
@@ -206,11 +206,6 @@ export function computeReleaseStats(
 
   const localDay = (ms: number) => localDateString(new Date(ms), timeZone);
   const releaseDays  = released.map(f => ({ f, day: localDay(f.releasedMs!) }));
-  // Future deliveries are excluded: the current period only counts what
-  // could have been released by now.
-  const deliveryDays = facts
-    .filter(f => f.deliveredMs != null && f.deliveredMs <= nowMs)
-    .map(f => ({ f, day: localDay(f.deliveredMs!) }));
 
   const bucket = (starts: string[], keep: (f: LoadFact) => boolean, measure: HoursFn): ReleasePeriodStat[] => starts.map((start, i) => {
     const inPeriod = (r: { f: LoadFact; day: string }) =>
@@ -219,7 +214,6 @@ export function computeReleaseStats(
     const hours = hoursOf(mine, measure);
     return {
       start,
-      delivered:   deliveryDays.filter(inPeriod).length,
       released:    mine.length,
       avgHours:    mean(hours),
       medianHours: median(hours),
@@ -336,7 +330,9 @@ export async function getReleaseStats(orgId: string, now = new Date()): Promise<
   const since = [starts.days[0], starts.weeks[0], starts.months[0]].sort()[0];
   const [y, m, d] = since.split("-").map(Number);
   const sinceInstant = zonedWallTimeToInstant(y, m, d, 0, 0, timeZone).toISOString();
-  // A day of slack so no zone offset can cut off a delivery due by now.
+  // Reviewed-in-time looks back 30 days plus the 24h goal. A day of slack
+  // on each side keeps zone offsets from cutting anything off.
+  const reviewFrom = localDateString(startOfLocalDayOffset(now, timeZone, -32), timeZone);
   const endBefore = localDateString(startOfLocalDayOffset(now, timeZone, 1), timeZone);
 
   const base = () => supabase
@@ -349,11 +345,11 @@ export async function getReleaseStats(orgId: string, now = new Date()): Promise<
     .is("load.deleted_at", null);
 
   // Released loads and open loads each arrive with every leg. The third
-  // read supplies the `delivered` counts.
+  // adds recent deliveries that are neither (invoiced without a release).
   const [releasedRows, openRows, deliveredRows, flags] = await Promise.all([
     fetchAllRows<ReleaseEventRow>("release-stats released", () => base().gte("load.verified_at", sinceInstant)),
     fetchAllRows<ReleaseEventRow>("release-stats open", () => base().in("load.billing_status", ["pending", "on_hold"])),
-    fetchAllRows<ReleaseEventRow>("release-stats delivered", () => base().gte("end", since).lt("end", endBefore)),
+    fetchAllRows<ReleaseEventRow>("release-stats delivered", () => base().gte("end", reviewFrom).lt("end", endBefore)),
     // Not in the generated Database types yet.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     fetchAllRows<PaperworkFlagRow>("release-stats flags", () => (supabase as any)

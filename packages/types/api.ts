@@ -4059,8 +4059,6 @@ export interface ReleaseWindowStat {
 export interface ReleasePeriodStat {
   /** First local day of the period, YYYY-MM-DD. */
   start:        string;
-  /** Loads whose delivery fell in the period, released or not. */
-  delivered:    number;
   released:     number;
   /** Over the loads released in the period: delivery → release, or
    *  flagged → release in the problem-load trend. */
