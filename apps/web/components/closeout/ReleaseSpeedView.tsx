@@ -8,12 +8,12 @@
  * (apps/api/src/lib/releaseStats.ts).
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@clerk/nextjs';
 import { ArrowLeft, ChevronDown, Gauge, Loader2 } from 'lucide-react';
 import {
-  HIGH_VALUE_RELEASE_USD, RELEASE_AGE_BANDS, RELEASE_GOAL_HOURS, PAPERWORK_FLAG_LABELS,
+  HIGH_VALUE_RELEASE_USD, RELEASE_AGE_BANDS, RELEASE_GOAL_HOURS,
   type ReleaseAgeBand, type ReleasePeriodStat, type ReleaseStatsResponse, type UnreleasedLoad,
 } from '@fleetcal/types';
 import AppShell from '@/components/nav/AppShell';
@@ -68,10 +68,6 @@ const KINDS: { value: Kind; label: string }[] = [
   { value: 'normal',  label: 'Normal' },
   { value: 'problem', label: 'Problem' },
 ];
-
-function flagLabel(reason: string): string {
-  return (PAPERWORK_FLAG_LABELS as Record<string, string>)[reason] ?? reason;
-}
 
 type ListFilter = 'all' | 'normal' | 'problem' | 'high' | 'missing' | 'ready';
 const FILTERS: { value: ListFilter; label: string; match: (l: UnreleasedLoad) => boolean }[] = [
@@ -233,42 +229,6 @@ function AgingTable({ loads }: { loads: UnreleasedLoad[] }) {
   );
 }
 
-function LoadList({ loads }: { loads: UnreleasedLoad[] }) {
-  if (loads.length === 0) {
-    return <div className="px-4 py-6 text-[13px]" style={{ color: 'var(--gc-text-3)', ...rowStyle }}>Nothing waiting here.</div>;
-  }
-  return (
-    <div className="overflow-auto" style={{ maxHeight: 420 }}>
-      <table className="w-full tabular-nums" style={{ color: 'var(--gc-text-1)' }}>
-        <thead>
-          <tr style={{ color: 'var(--gc-text-3)' }}>
-            {['Load', 'Customer', 'Driver', 'Waiting', 'Paperwork'].map(h => <th key={h} className={`${thClass} text-left`}>{h}</th>)}
-            <th className={`${thClass} text-right`}>Billable</th>
-          </tr>
-        </thead>
-        <tbody>
-          {loads.map(l => (
-            <tr key={l.loadId} style={rowStyle}>
-              <td className={tdClass}>
-                {l.internalLoadId != null
-                  ? <Link href={`/loads/${l.internalLoadId}`} className="font-semibold underline" style={{ color: 'var(--gc-blue)' }}>#{l.internalLoadId}</Link>
-                  : (l.loadNum ?? '—')}
-              </td>
-              <td className={tdClass}>{l.broker ?? '—'}</td>
-              <td className={tdClass}>{l.drivers.join(' · ') || '—'}</td>
-              <td className={tdClass} style={{ color: l.hoursOpen > 72 ? '#c5221f' : l.hoursOpen > RELEASE_GOAL_HOURS ? '#b06000' : undefined, fontWeight: 600 }}>
-                {duration(l.hoursOpen)}
-              </td>
-              <td className={tdClass} title={l.flag?.note ?? undefined}>{l.flag ? <strong style={{ color: '#7627bb' }}>Flagged: {flagLabel(l.flag.reason)}</strong> : l.missingPod ? <strong style={{ color: '#c5221f' }}>Missing POD</strong> : 'Ready to check'}</td>
-              <td className={`${tdClass} text-right`} style={{ fontWeight: l.highValue ? 800 : 400 }}>{money.format(l.billable)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
 export default function ReleaseSpeedView() {
   const { isLoaded, isSignedIn } = useAuth();
   const [stats, setStats] = useState<ReleaseStatsResponse | null>(null);
@@ -277,7 +237,6 @@ export default function ReleaseSpeedView() {
   const [grain, setGrain] = useState<Grain>('weeks');
   const [kind, setKind] = useState<Kind>('all');
   const [showDetails, setShowDetails] = useState(false);
-  const [filter, setFilter] = useState<ListFilter>('all');
 
   const load = useCallback(async () => {
     try {
@@ -295,11 +254,6 @@ export default function ReleaseSpeedView() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void load();
   }, [isLoaded, isSignedIn, load]);
-
-  const listed = useMemo(() => {
-    const match = FILTERS.find(f => f.value === filter)!.match;
-    return (stats?.unreleased ?? []).filter(match);
-  }, [stats, filter]);
 
   const periods = stats?.trend[kind][grain] ?? [];
   const latest = periods.at(-1);
@@ -388,7 +342,7 @@ export default function ReleaseSpeedView() {
             <button onClick={() => setShowDetails(v => !v)} aria-expanded={showDetails}
               className="flex items-center gap-2 px-4 py-3 text-left" style={cardStyle}>
               <ChevronDown size={16} style={{ color: 'var(--gc-text-3)', transform: showDetails ? 'none' : 'rotate(-90deg)' }} />
-              <span className="text-[14px] font-extrabold" style={{ color: 'var(--gc-text-1)' }}>Loads waiting and paperwork details</span>
+              <span className="text-[14px] font-extrabold" style={{ color: 'var(--gc-text-1)' }}>Waiting loads and paperwork details</span>
               <span className="ml-auto text-[12.5px]" style={{ color: 'var(--gc-text-3)' }}>
                 {stats.unreleased.length} waiting · {stats.unreleased.filter(l => l.missingPod).length} missing POD
               </span>
@@ -442,16 +396,6 @@ export default function ReleaseSpeedView() {
                 <Section title="Waiting to be released"
                   info="Delivered loads not yet released for billing, by time since the scheduled final delivery. TONU loads never count as missing a POD.">
                   <AgingTable loads={stats.unreleased} />
-                </Section>
-
-                <Section title="Release these next"
-                  info={`${HIGH_VALUE_LABEL} first, then longest waiting.`}
-                  right={FILTERS.map(f => (
-                    <Chip key={f.value} active={filter === f.value} onClick={() => setFilter(f.value)}>
-                      {f.label} ({stats.unreleased.filter(f.match).length})
-                    </Chip>
-                  ))}>
-                  <LoadList loads={listed} />
                 </Section>
               </>
             )}
