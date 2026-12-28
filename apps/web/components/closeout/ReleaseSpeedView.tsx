@@ -396,21 +396,6 @@ export default function ReleaseSpeedView() {
 
             {showDetails && (
               <>
-                <Section title="Release these next"
-                  info={`${HIGH_VALUE_LABEL} first, then longest waiting.`}
-                  right={FILTERS.map(f => (
-                    <Chip key={f.value} active={filter === f.value} onClick={() => setFilter(f.value)}>
-                      {f.label} ({stats.unreleased.filter(f.match).length})
-                    </Chip>
-                  ))}>
-                  <LoadList loads={listed} />
-                </Section>
-
-                <Section title="Waiting to be released"
-                  info="Delivered loads not yet released for billing, by time since the scheduled final delivery. TONU loads never count as missing a POD.">
-                  <AgingTable loads={stats.unreleased} />
-                </Section>
-
                 <Section title="Normal vs problem loads, last 30 days"
                   info={<>A problem load is one that was flagged for a paperwork issue. It stays one after it&rsquo;s fixed. Times are medians over loads released in the last 30 days. Flags are recorded from Dec 28, 2026 on.</>}>
                   <div className="overflow-x-auto">
@@ -453,6 +438,21 @@ export default function ReleaseSpeedView() {
                   <Stat label="Released with no POD on file" value={String(stats.last30.releasedWithoutPod)}
                     note={`Of ${stats.last30.released} released in the last 30 days, TONU excluded`} />
                 </div>
+
+                <Section title="Waiting to be released"
+                  info="Delivered loads not yet released for billing, by time since the scheduled final delivery. TONU loads never count as missing a POD.">
+                  <AgingTable loads={stats.unreleased} />
+                </Section>
+
+                <Section title="Release these next"
+                  info={`${HIGH_VALUE_LABEL} first, then longest waiting.`}
+                  right={FILTERS.map(f => (
+                    <Chip key={f.value} active={filter === f.value} onClick={() => setFilter(f.value)}>
+                      {f.label} ({stats.unreleased.filter(f.match).length})
+                    </Chip>
+                  ))}>
+                  <LoadList loads={listed} />
+                </Section>
               </>
             )}
           </>
