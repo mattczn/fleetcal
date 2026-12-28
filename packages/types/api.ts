@@ -4023,3 +4023,105 @@ export interface LaneTripsResponse {
   params: LaneRatesResponse['params'];
   tripTypes: TripType[];
 }
+
+// ── Paperwork release speed (GET /v1/closeout/release-stats) ─────────
+
+/** Loads billing more than this are released first. */
+export const HIGH_VALUE_RELEASE_USD = 1000;
+
+/** Goal: release within this many hours of delivery. */
+export const RELEASE_GOAL_HOURS = 24;
+
+export const RELEASE_AGE_BANDS = ["0-24h", "24-48h", "48-72h", "3-7d", "7d+"] as const;
+export type ReleaseAgeBand = typeof RELEASE_AGE_BANDS[number];
+
+/** Why a load was flagged. A flagged load is a "problem load". */
+export const PAPERWORK_FLAG_LABELS = {
+  missing_pod:       "Missing POD",
+  bad_pod:           "Wrong or unreadable POD",
+  awaiting_rate_con: "Awaiting rate con",
+  detention_pending: "Detention pending",
+  lumper_pending:    "Lumper pending",
+  rate_mismatch:     "Rate mismatch",
+  other:             "Other",
+} as const;
+export type PaperworkFlagReason = keyof typeof PAPERWORK_FLAG_LABELS;
+
+export interface ReleaseWindowStat {
+  hours:        number;
+  released:     number;
+  /** Released loads billing more than HIGH_VALUE_RELEASE_USD. */
+  highValue:    number;
+  avgHours:     number | null;
+}
+
+/** Loads released during one local day / week / month. */
+export interface ReleasePeriodStat {
+  /** First local day of the period, YYYY-MM-DD. */
+  start:        string;
+  /** Loads whose delivery fell in the period, released or not. */
+  delivered:    number;
+  released:     number;
+  /** Over the loads released in the period: delivery → release, or
+   *  flagged → release in the problem-load trend. */
+  avgHours:     number | null;
+  medianHours:  number | null;
+  withinGoal:   number;
+}
+
+export interface UnreleasedLoad {
+  loadId:          string;
+  internalLoadId:  number | null;
+  loadNum:         string | null;
+  broker:          string | null;
+  drivers:         string[];
+  /** UTC instant of the scheduled final delivery. */
+  deliveredAt:     string;
+  hoursOpen:       number;
+  billable:        number;
+  highValue:       boolean;
+  /** No POD on file. Always false for TONU loads. */
+  missingPod:      boolean;
+  /** Set while the load is flagged for a paperwork issue. */
+  flag:            { reason: string; note: string | null; flaggedAt: string | null; flaggedBy: string | null } | null;
+}
+
+export interface ReleaseTrend {
+  /** Newest last. */
+  days:   ReleasePeriodStat[];
+  weeks:  ReleasePeriodStat[];
+  months: ReleasePeriodStat[];
+}
+
+/** Medians over one kind of load, released in the last 30 days. */
+export interface ReleaseKindStat {
+  released:               number;
+  deliveryToFlagHours:    number | null;
+  flagToReleaseHours:     number | null;
+  deliveryToReleaseHours: number | null;
+  withinGoal:             number;
+}
+
+export interface ReleaseStatsResponse {
+  generatedAt: string;
+  windows:     ReleaseWindowStat[];
+  /** A problem load is one that was ever flagged; the rest are normal. */
+  trend:       { all: ReleaseTrend; normal: ReleaseTrend; problem: ReleaseTrend };
+  /** Delivered, not released. High value first, then oldest first. */
+  unreleased:  UnreleasedLoad[];
+  /** Where the time goes, over loads released in the last 30 days. */
+  last30: {
+    released:                 number;
+    medianDeliveryToPodHours: number | null;
+    medianPodToReleaseHours:  number | null;
+    /** Non-TONU loads released with no POD on file now. */
+    releasedWithoutPod:       number;
+    normal:                   ReleaseKindStat;
+    problem:                  ReleaseKindStat;
+    /** Loads whose 24 hours ran out in the last 30 days, and how many
+     *  were released or flagged in time. */
+    reviewDue:                number;
+    reviewedInTime:           number;
+    byPerson: Array<{ name: string; released: number; flagged: number; avgHours: number | null; withinGoal: number }>;
+  };
+}

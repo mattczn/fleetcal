@@ -8,19 +8,23 @@
  * invoicing tools live separately under /payroll-style modules.)
  *
  *   GET    /v1/closeout/queue?tab=pending|flagged|verified|invoiced
+ *   GET    /v1/closeout/release-stats — how fast loads get released
  *   PATCH  /v1/closeout/loads/:id  — verify, flag, set invoice_doc_ids, …
  */
 
 import { Hono } from "hono";
 import {
+  PAPERWORK_FLAG_LABELS,
   type ApiErrorResponse,
   type Load,
+  type PaperworkFlagReason,
 } from "@fleetcal/types";
 import { joinEventLoadToApp } from "@fleetcal/types";
 
 import { supabase } from "../lib/supabase.js";
 import { fetchStopsByEvent } from "../lib/stops.js";
 import { appendLoadAudit } from "../lib/auditLog.js";
+import { getReleaseStats } from "../lib/releaseStats.js";
 import type { AuthVariables } from "../middleware/clerk.js";
 import { requireCapability, requireModule } from "../middleware/require.js";
 
@@ -195,7 +199,7 @@ function dedupEventsByLoad<T extends { load?: { id?: string | null } | null; rel
   return [...out, ...standalone];
 }
 
-type Tab = "pending" | "recent" | "flagged" | "verified" | "invoiced" | "paid" | "all" | "released_all";
+type Tab = "pending" | "recent" | "flagged" | "problem" | "verified" | "invoiced" | "paid" | "all" | "released_all";
 
 closeout.get("/queue", async (c) => {
   const orgId = c.get("orgId");
@@ -262,9 +266,10 @@ closeout.get("/queue", async (c) => {
     // "delivered loads NOT in the Flagged bucket" — kept so any
     // older client that still asks for it gets the historical
     // behaviour. The Paperwork UI no longer surfaces it.
-    if (tab === "pending" || tab === "flagged" || tab === "all" || tab === "recent") {
+    // `problem` is the narrow one: loads someone flagged by hand.
+    if (tab === "pending" || tab === "flagged" || tab === "problem" || tab === "all" || tab === "recent") {
       if (!searching) q = q.lte("end", nowIso);
-      q = q.in("load.billing_status", ["pending", "on_hold"]);
+      q = q.in("load.billing_status", tab === "problem" ? ["on_hold"] : ["pending", "on_hold"]);
     } else if (tab === "verified") q = q.eq("load.billing_status", "verified");
     else if   (tab === "invoiced") q = q.eq("load.billing_status", "invoiced");
     else if   (tab === "paid")     q = q.eq("load.billing_status", "paid");
@@ -318,7 +323,7 @@ closeout.get("/queue", async (c) => {
   // Reuse-flag — when the wide-candidate path runs, we've already
   // built loadIds + we'll need POD counts; track them here so the
   // returned docCounts payload further down doesn't re-fetch.
-  const wideCandidatePath = !searching && (tab === "pending" || tab === "flagged" || tab === "all" || tab === "recent");
+  const wideCandidatePath = !searching && (tab === "pending" || tab === "flagged" || tab === "problem" || tab === "all" || tab === "recent");
 
   // Relay partner driver/asset info, keyed by load_id. The dedup step
   // below collapses all of a relay's legs into a single surviving row
@@ -450,7 +455,7 @@ closeout.get("/queue", async (c) => {
       // bucket-tile copy.
       if (deliveryEnd && deliveryEnd > nowNaive) return false;
 
-      if (tab === "all") return true;
+      if (tab === "all" || tab === "problem") return true;
       if (tab === "recent") {
         if (!deliveryEnd) return false;
         const t = new Date(deliveryEnd).getTime();
@@ -688,6 +693,15 @@ closeout.get("/queue", async (c) => {
   });
 });
 
+closeout.get("/release-stats", async (c) => {
+  try {
+    return c.json(await getReleaseStats(c.get("orgId")));
+  } catch (err) {
+    console.error("[GET /v1/closeout/release-stats] failed:", err);
+    return c.json({ error: "fetch_failed", detail: (err as Error).message } satisfies ApiErrorResponse, 500);
+  }
+});
+
 interface UpdateBillingBody {
   /** Which action to take. */
   action:
@@ -705,13 +719,7 @@ interface UpdateBillingBody {
   /** Display name to record on verified_by / flagged_by / note author. */
   actorName?: string;
   /** Required for action='flag'. */
-  flagReason?:
-    | "missing_pod"
-    | "awaiting_rate_con"
-    | "detention_pending"
-    | "lumper_pending"
-    | "rate_mismatch"
-    | "other";
+  flagReason?: PaperworkFlagReason;
   flagNote?: string;
   /** Required for action='set_invoice_docs'. */
   invoiceDocIds?: string[];
@@ -943,8 +951,8 @@ closeout.patch("/loads/:id", async (c) => {
       update.flagged_note   = null;
       break;
     case "flag":
-      if (!body.flagReason) {
-        return c.json({ error: "validation_failed", errors: ["flagReason required"] } satisfies ApiErrorResponse, 400);
+      if (!body.flagReason || !Object.hasOwn(PAPERWORK_FLAG_LABELS, body.flagReason)) {
+        return c.json({ error: "validation_failed", errors: ["flagReason missing or unknown"] } satisfies ApiErrorResponse, 400);
       }
       update.billing_status = "on_hold";
       update.flagged_at     = now;

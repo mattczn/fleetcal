@@ -2,22 +2,18 @@
 
 import { useState } from 'react';
 import { X, Flag } from 'lucide-react';
+import { PAPERWORK_FLAG_LABELS, type PaperworkFlagReason } from '@fleetcal/types';
 
-export type FlagReason =
-  | 'missing_pod'
-  | 'awaiting_rate_con'
-  | 'detention_pending'
-  | 'lumper_pending'
-  | 'rate_mismatch'
-  | 'other';
+export type FlagReason = PaperworkFlagReason;
 
-const REASONS: { value: FlagReason; label: string; hint: string }[] = [
-  { value: 'missing_pod',       label: 'Missing POD',          hint: 'Driver hasn\'t uploaded the signed POD yet.' },
-  { value: 'awaiting_rate_con', label: 'Awaiting rate con',    hint: 'Customer hasn\'t sent the updated rate con (lumper/detention add).' },
-  { value: 'detention_pending', label: 'Detention pending',    hint: 'Detention slip not yet collected or invoice not approved.' },
-  { value: 'lumper_pending',    label: 'Lumper pending',       hint: 'Lumper receipt not yet collected.' },
-  { value: 'rate_mismatch',     label: 'Rate mismatch',        hint: 'Rate con and load price don\'t agree — needs review.' },
-  { value: 'other',             label: 'Other',                hint: 'Anything else; describe it in the note.' },
+const REASONS: { value: FlagReason; hint: string }[] = [
+  { value: 'missing_pod',       hint: 'Driver hasn\'t uploaded the signed POD yet.' },
+  { value: 'bad_pod',           hint: 'Wrong document, blurry, missing pages or no signature. Driver needs to send it again.' },
+  { value: 'awaiting_rate_con', hint: 'Customer hasn\'t sent the updated rate con (lumper/detention add).' },
+  { value: 'detention_pending', hint: 'Detention slip not yet collected or invoice not approved.' },
+  { value: 'lumper_pending',    hint: 'Lumper receipt not yet collected.' },
+  { value: 'rate_mismatch',     hint: 'Rate con and load price don\'t agree — needs review.' },
+  { value: 'other',             hint: 'Anything else; describe it in the note.' },
 ];
 
 export interface FlagModalProps {
@@ -65,7 +61,7 @@ export function FlagModal({ loadLabel, onCancel, onConfirm }: FlagModalProps) {
             </div>
             <div>
               <div className="text-base font-semibold mb-0.5" style={{ color: 'var(--gc-text-1)' }}>
-                Flag for follow-up
+                Flag a paperwork issue
               </div>
               <div className="text-xs" style={{ color: 'var(--gc-text-2)' }}>
                 {loadLabel}
@@ -100,7 +96,7 @@ export function FlagModal({ loadLabel, onCancel, onConfirm }: FlagModalProps) {
                     padding: '9px 12px',
                   }}>
                   <div className="text-sm font-semibold" style={{ color: active ? '#78350f' : 'var(--gc-text-1)' }}>
-                    {r.label}
+                    {PAPERWORK_FLAG_LABELS[r.value]}
                   </div>
                   <div className="text-xs mt-0.5" style={{ color: active ? '#92400e' : 'var(--gc-text-3)' }}>
                     {r.hint}

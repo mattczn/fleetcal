@@ -94,7 +94,7 @@ import type {
   MatchRampTransactionRequest, MatchRampTransactionResponse,
   MarkRampNotApplicableResponse, RunRampSyncResponse,
   ExpensesSummaryResponse, ExpensesActivityResponse,
-  WeeklyTargetResponse, WeeklyTargetSettings,
+  WeeklyTargetResponse, WeeklyTargetSettings, ReleaseStatsResponse, PaperworkFlagReason,
   LinkReviewListResponse, LinkReviewEntry, LinkReviewVerdictRequest, LoadTrailResponse,
   TruckProfitPay, TruckProfitResponse,
   PayRoutesResponse, PaySuggestRequest, PaySuggestResponse, RateCardConfig, RateCardConfigPatch,
@@ -922,7 +922,7 @@ class RailwayClient {
   }
   // ── Closeout / POD verification queue ─────────────────────────────────
   listCloseoutQueue(
-    tab: 'pending' | 'recent' | 'flagged' | 'verified' | 'invoiced' | 'paid' | 'all' | 'released_all' = 'all',
+    tab: 'pending' | 'recent' | 'flagged' | 'problem' | 'verified' | 'invoiced' | 'paid' | 'all' | 'released_all' = 'all',
     opts?: { limit?: number; offset?: number; q?: string; now?: string },
   ) {
     const params = new URLSearchParams({ tab });
@@ -954,6 +954,9 @@ class RailwayClient {
       offset: number;
     }>('GET', `/v1/closeout/queue?${params.toString()}`);
   }
+  getReleaseStats() {
+    return this.req<ReleaseStatsResponse>('GET', '/v1/closeout/release-stats');
+  }
   updateLoadCloseout(id: string, body: {
     action:
       | 'verify'
@@ -968,7 +971,7 @@ class RailwayClient {
       | 'append_note'
       | 'add_follow_up';
     actorName?: string;
-    flagReason?: 'missing_pod' | 'awaiting_rate_con' | 'detention_pending' | 'lumper_pending' | 'rate_mismatch' | 'other';
+    flagReason?: PaperworkFlagReason;
     flagNote?: string;
     invoiceDocIds?: string[];
     noteText?: string;

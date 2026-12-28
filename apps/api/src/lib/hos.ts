@@ -79,7 +79,7 @@ export function localDateString(instant: Date, timeZone: string): string {
  * Applies the offset twice because the offset *at the guess* can differ
  * from the offset *at the answer* when the two straddle a DST change.
  */
-function zonedWallTimeToInstant(
+export function zonedWallTimeToInstant(
   y: number, m: number, d: number, hh: number, mm: number, timeZone: string,
 ): Date {
   const guessUtc = Date.UTC(y, m - 1, d, hh, mm, 0);

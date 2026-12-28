@@ -21,7 +21,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { FileCheck2, Loader2, Flag, CheckCircle2, Clock, Play, Check, Star, X, MessageSquare, Search, Info } from 'lucide-react';
+import { AlertTriangle, FileCheck2, Gauge, Loader2, Flag, CheckCircle2, Clock, Play, Check, Star, X, MessageSquare, Search, Info } from 'lucide-react';
 import { useCalendarStore } from '@/store/useCalendarStore';
 import { naiveNowInTz } from '@/lib/time-utils';
 import { useAuth, useUser } from '@clerk/nextjs';
@@ -29,7 +29,7 @@ import { railway } from '@/lib/railway';
 import Link from 'next/link';
 import type { Load, CalendarEvent } from '@/lib/types';
 import { buildRelayMilesMap } from '@/lib/legMiles';
-import { byLegIndex } from '@fleetcal/types';
+import { byLegIndex, HIGH_VALUE_RELEASE_USD, PAPERWORK_FLAG_LABELS } from '@fleetcal/types';
 import AppShell from '@/components/nav/AppShell';
 import { displayBrokerName } from '@/lib/customerMatch';
 import ReviewQueue from './ReviewQueue';
@@ -41,7 +41,7 @@ import { OpsTable, type OpsColumn, type OpsFilter } from '@/components/ui/OpsTab
 import { AccessorialsCell, FastTooltip } from '@/components/queue/QueueTablePrimitives';
 import Tooltip from '@/components/ui/Tooltip';
 
-type Tab = 'all' | 'recent' | 'flagged' | 'released';
+type Tab = 'all' | 'recent' | 'flagged' | 'problem' | 'released';
 
 // Maps the closeout UI's bucket name to the API tab. `released` (UI) →
 // `released_all` (API) — the API name is more specific to avoid
@@ -49,10 +49,11 @@ type Tab = 'all' | 'recent' | 'flagged' | 'released';
 // which means just billing_status='verified'. `recent` is a new
 // time-based filter ("delivered in the last 24h"); it shares the
 // same candidate set as `all` plus a window check.
-const API_TAB: Record<Tab, 'recent' | 'flagged' | 'all' | 'released_all'> = {
+const API_TAB: Record<Tab, 'recent' | 'flagged' | 'problem' | 'all' | 'released_all'> = {
   all:      'all',
   recent:   'recent',
   flagged:  'flagged',
+  problem:  'problem',
   released: 'released_all',
 };
 
@@ -128,8 +129,10 @@ const TABS: {
     formula: <>Every delivered load not yet released for billing. Count is total loads; $ is sum of <strong>Total Billable</strong> (linehaul + billable accessorials) per load.</> },
   { value: 'recent',   label: 'Recently Delivered', subtitle: 'Delivered within the past 24 hours',   tint: '#e37400', tintLight: '#fef7e0', tintText: '#b06000',
     formula: <>Loads whose delivery leg ended in the last 24 hours and aren&rsquo;t yet released. $ = sum of <strong>Total Billable</strong> per load.</> },
-  { value: 'flagged',  label: 'Flagged',            subtitle: 'Missing POD · pending acc · priority · manual', tint: '#d93025', tintLight: '#fce8e6', tintText: '#c5221f',
+  { value: 'flagged',  label: 'Needs attention',    subtitle: 'Missing POD · pending acc · priority · manual', tint: '#d93025', tintLight: '#fce8e6', tintText: '#c5221f',
     formula: <>Delivered loads that need attention: missing POD, accessorial pending approval, marked priority, or manually flagged. $ = sum of <strong>Total Billable</strong> per load.</> },
+  { value: 'problem',  label: 'Problem loads',      subtitle: 'Flagged for a paperwork issue',        tint: '#9334e6', tintLight: '#f3e8fd', tintText: '#7627bb',
+    formula: <>Loads someone flagged for a paperwork issue and that aren&rsquo;t resolved yet. Every other load is a normal load. $ = sum of <strong>Total Billable</strong> per load.</> },
   { value: 'released', label: 'Released',           subtitle: 'Released for billing',                 tint: '#188038', tintLight: '#e6f4ea', tintText: '#137333',
     sep:     true,
     formula: <>Loads already released to accounting. Count only — $ is hidden here so dispatchers without accounting access don&rsquo;t see revenue aggregates.</> },
@@ -161,6 +164,13 @@ function fmtDate(iso: string): string {
 
 interface QueueRow extends CalendarEvent { /* alias for clarity */ }
 
+/** Bills enough to be released ahead of the rest. */
+function isHighValue(r: QueueRow): boolean {
+  const billable = r.totalBillable
+    ?? (r.loadPrice ?? 0) + (r.accessorials ?? []).reduce((s, a) => s + (a.amount ?? 0), 0);
+  return billable > HIGH_VALUE_RELEASE_USD;
+}
+
 export default function CloseoutView() {
   const router = useRouter();
   const customers = useCalendarStore(s => s.customers);
@@ -178,14 +188,14 @@ export default function CloseoutView() {
   // Live counts shown on bucket tiles. Pre-fetched on mount and
   // refreshed alongside the main queue fetch — keeps the inactive
   // tile's number accurate without forcing a tab switch.
-  const [bucketTotals, setBucketTotals] = useState<Record<Tab, number>>({ all: 0, recent: 0, flagged: 0, released: 0 });
+  const [bucketTotals, setBucketTotals] = useState<Record<Tab, number>>({ all: 0, recent: 0, flagged: 0, problem: 0, released: 0 });
   // Sum of load values per bucket (mirrors /accounting's bucket tiles).
   // Server returns this in the queue response (deduped by loadId for
   // relays). Refreshed alongside the count totals.
   // NOTE: released bucket intentionally leaves load $ at 0 — the
   // released view is a history surface for dispatchers WITHOUT
   // accounting access, so we don't pre-aggregate billing $ on it.
-  const [bucketLoadValue, setBucketLoadValue] = useState<Record<Tab, number>>({ all: 0, recent: 0, flagged: 0, released: 0 });
+  const [bucketLoadValue, setBucketLoadValue] = useState<Record<Tab, number>>({ all: 0, recent: 0, flagged: 0, problem: 0, released: 0 });
   // Per-bucket loading state. The global `loading` flag below only
   // tracks the active tab, so without this a user clicking a
   // not-yet-primed tile would see "0" with no indication that the
@@ -326,22 +336,25 @@ export default function CloseoutView() {
     setCountsPriming(true);
     try {
       const nowTz = naiveNowInTz(calendarTimezone);
-      const [a, rc, f, rl] = await Promise.all([
+      const [a, rc, f, pr, rl] = await Promise.all([
         railway.listCloseoutQueue('all',          { limit: 1, now: nowTz }).catch(() => null),
         railway.listCloseoutQueue('recent',       { limit: 1, now: nowTz }).catch(() => null),
         railway.listCloseoutQueue('flagged',      { limit: 1, now: nowTz }).catch(() => null),
+        railway.listCloseoutQueue('problem',      { limit: 1, now: nowTz }).catch(() => null),
         railway.listCloseoutQueue('released_all', { limit: 1, now: nowTz }).catch(() => null),
       ]);
       setBucketTotals({
         all:      a?.total  ?? 0,
         recent:   rc?.total ?? 0,
         flagged:  f?.total  ?? 0,
+        problem:  pr?.total ?? 0,
         released: rl?.total ?? 0,
       });
       setBucketLoadValue({
         all:      a?.totalLoadValue  ?? 0,
         recent:   rc?.totalLoadValue ?? 0,
         flagged:  f?.totalLoadValue  ?? 0,
+        problem:  pr?.totalLoadValue ?? 0,
         // Intentionally 0 — released bucket doesn't surface aggregate $.
         released: 0,
       });
@@ -425,10 +438,16 @@ export default function CloseoutView() {
   //   1. Priority row pinning (matched rows float to top) — handled
   //      via OpsTable's `priorityKey` prop further down.
   //   2. Relay dedup — already done above in `dedup`.
-  // So `visible` is just an alias for `dedup` now; we keep it for
-  // backwards compatibility with the ReviewQueue overlay (which
-  // walks the rendered ordered list).
-  const visible = dedup;
+  // `visible` is also the order the ReviewQueue overlay walks: starred
+  // and high-value loads first, otherwise the server's oldest-first.
+  const isUrgent = useCallback(
+    (r: QueueRow) => !!r.priority || (tab !== 'released' && isHighValue(r)),
+    [tab],
+  );
+  const visible = useMemo(
+    () => [...dedup.filter(isUrgent), ...dedup.filter(r => !isUrgent(r))],
+    [dedup, isUrgent],
+  );
 
   async function handleVerify(load: Load) {
     const actorName = user?.fullName ?? user?.firstName ?? user?.primaryEmailAddress?.emailAddress ?? undefined;
@@ -1002,7 +1021,7 @@ export default function CloseoutView() {
       align: 'right', pinned: 'right', alwaysVisible: true, pickerLabel: 'Actions',
       render: r => {
         const counts = docCounts[r.loadId ?? r.id] ?? {};
-        const rowFlagged = tab === 'flagged' || (tab === 'all' && computeFlagReasons(r, counts).length > 0);
+        const rowFlagged = tab === 'flagged' || tab === 'problem' || (tab === 'all' && computeFlagReasons(r, counts).length > 0);
         // Index against `visible` (the deduped list ReviewQueue
         // iterates), NOT `rows` (the raw server page). They diverge
         // once dedup drops delivery legs.
@@ -1164,10 +1183,10 @@ export default function CloseoutView() {
               have to guess what put a load in the Flagged bucket. */}
           <div className="fleetcal-page-subtitle text-[12.5px] flex flex-wrap items-center gap-x-3 gap-y-1" style={{ color: 'var(--gc-text-3)' }}>
             <span>
-              POD verification. Check paperwork and release loads for billing.
+              Every delivered load gets checked daily: release it, or flag it if there&rsquo;s a paperwork issue.
               Invoicing happens in <Link href="/accounting" className="font-semibold underline" style={{ color: 'var(--gc-blue)' }}>Billing</Link>.
             </span>
-            <FastTooltip text="Flagged = POD missing 24h+ · Pending accessorial · Priority load · Manually flagged">
+            <FastTooltip text="POD missing 24h+ · Pending accessorial · Priority load · Flagged as a problem load">
               <span
                 className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md cursor-default"
                 style={{
@@ -1177,9 +1196,10 @@ export default function CloseoutView() {
                   fontWeight: 600,
                 }}
               >
-                <Info size={11} /> What gets flagged?
+                <Info size={11} /> What needs attention?
               </span>
             </FastTooltip>
+            <span>Loads over {moneyFmt.format(HIGH_VALUE_RELEASE_USD)} are listed first.</span>
           </div>
 
           {/* Bucket tiles per the Billing/Paperwork redesign handoff.
@@ -1254,7 +1274,8 @@ export default function CloseoutView() {
                 const showValue = b.value !== 'released';
                 const Icon =
                   b.value === 'recent'   ? Clock :
-                  b.value === 'flagged'  ? Flag  :
+                  b.value === 'flagged'  ? AlertTriangle :
+                  b.value === 'problem'  ? Flag  :
                   b.value === 'released' ? CheckCircle2 :
                                            FileCheck2;
                 return (
@@ -1373,6 +1394,11 @@ export default function CloseoutView() {
                 <Play size={13} fill="currentColor" /> Review queue ({visible.length})
               </button>
             )}
+            <Link href="/closeout/release-speed"
+              className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg"
+              style={{ border: '1px solid var(--gc-border)', color: 'var(--gc-text-2)', background: 'var(--gc-surface)' }}>
+              <Gauge size={13} /> Release speed
+            </Link>
             <button onClick={() => void refresh()}
               className="text-xs font-medium px-3 py-1.5 rounded-lg transition-colors"
               style={{ border: '1px solid var(--gc-border)', color: 'var(--gc-text-2)', background: 'var(--gc-surface)' }}>
@@ -1419,7 +1445,7 @@ export default function CloseoutView() {
                   if (r.internalLoadId != null) router.push(`/loads/${r.internalLoadId}`);
                 }}
                 defaultSort={{ key: 'age', dir: 'desc' }}
-                priorityKey={r => !!r.priority}
+                priorityKey={isUrgent}
                 // Left-edge problem stripe per the Billing/Paperwork
                 // redesign handoff. Paperwork is verification-stage,
                 // so the signal is "what needs paperwork attention":
@@ -1783,14 +1809,7 @@ export type ImpedimentReason =
   | { kind: 'missing_pod' }
   | { kind: 'accessorial'; accessorialId: string; category: string; amount: number };
 
-const MANUAL_FLAG_LABELS: Record<string, string> = {
-  missing_pod:        'Missing POD',
-  awaiting_rate_con:  'Rate-con pending',
-  detention_pending:  'Detention pending',
-  lumper_pending:     'Lumper pending',
-  rate_mismatch:      'Rate mismatch',
-  other:              'Flagged',
-};
+const MANUAL_FLAG_LABELS: Record<string, string> = { ...PAPERWORK_FLAG_LABELS, other: 'Flagged' };
 
 const ACCESSORIAL_LABELS: Record<string, string> = {
   detention:    'Detention',
