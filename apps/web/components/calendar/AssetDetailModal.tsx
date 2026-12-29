@@ -20,6 +20,10 @@
  * Clicking a movement card on the right paints its road route on the
  * same map and shows a details overlay. ← → step through clusters in
  * chronological order. No nested modal.
+ *
+ * The overlay also holds an "ETA to…" address input. While an ETA is
+ * up, its route replaces whatever the map was showing; clearing it
+ * brings that view back.
  */
 'use client';
 
@@ -36,6 +40,7 @@ import { loadGoogleMaps, MAP_ID } from '@/lib/googleMaps';
 import DatePicker from './DatePicker';
 import OdometerChart from './OdometerChart';
 import CostAnalysisPanel from './CostAnalysisPanel';
+import AssetEtaBar, { type EtaDestination, type EtaState } from './AssetEtaBar';
 
 type Tab = 'movements' | 'odometer' | 'cost';
 
@@ -203,7 +208,56 @@ export default function AssetDetailModal({ asset, location, onClose, initialMoti
    *  instance exists. */
   const [mapReady, setMapReady]         = useState(false);
 
+  /** "ETA to…" lookup. When ready it takes over the map layer. */
+  const [eta, setEta]                   = useState<EtaState | null>(null);
+  const etaSeq                          = useRef(0);
+  const readyEta = eta?.status === 'ready' ? eta : null;
+
   const linkedToMotive = !!asset.motiveVehicleId;
+
+  // Opened from a calendar movement card the modal gets no location, but
+  // the calendar header has usually loaded one for this truck already.
+  const eldLocations = useCalendarStore(s => s.eldLocations);
+  const etaOrigin = location
+    ?? eldLocations.find(l => String(l.vehicleId) === String(asset.motiveVehicleId))
+    ?? null;
+
+  const clearEta = () => { etaSeq.current++; setEta(null); };
+
+  const selectMovement = (idx: number) => { clearEta(); setSelectedIdx(idx); };
+
+  const requestEta = async (address: string, resolve: () => Promise<EtaDestination | null>) => {
+    if (!etaOrigin) return;
+    const from = { lat: etaOrigin.lat, lng: etaOrigin.lon, locatedAt: etaOrigin.locatedAt };
+    const mine = ++etaSeq.current;
+    const finish = (next: EtaState) => { if (mine === etaSeq.current) setEta(next); };
+    setEta({ status: 'loading', address });
+    try {
+      const dest = await resolve();
+      if (mine !== etaSeq.current) return; // cleared meanwhile: skip the paid route call
+      if (!dest) { finish({ status: 'error', address }); return; }
+      const google = await loadGoogleMaps();
+      const computedAt = Date.now();
+      const route = await new google.maps.DirectionsService().route({
+        origin:         { lat: from.lat, lng: from.lng },
+        destination:    { lat: dest.lat, lng: dest.lng },
+        travelMode:     google.maps.TravelMode.DRIVING,
+        drivingOptions: { departureTime: new Date(computedAt) },
+      });
+      const leg = route.routes[0]?.legs[0];
+      if (!leg?.distance || !leg.duration) { finish({ status: 'no-route', address }); return; }
+      finish({
+        status: 'ready', address: dest.address, dest, from, computedAt, route,
+        meters:  leg.distance.value,
+        seconds: (leg.duration_in_traffic ?? leg.duration).value,
+      });
+    } catch (e) {
+      const code = (e as { code?: string } | null)?.code;
+      const noRoute = code === 'ZERO_RESULTS' || code === 'NOT_FOUND';
+      if (!noRoute) console.error('ETA route failed:', e);
+      finish({ status: noRoute ? 'no-route' : 'error', address });
+    }
+  };
 
   const lookbackDays = (() => {
     if (range === 'custom' && customDate) {
@@ -217,12 +271,15 @@ export default function AssetDetailModal({ asset, location, onClose, initialMoti
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (eta) { etaSeq.current++; setEta(null); return; }
         // If we have a known current location, Esc deselects first
         // and closes only on the second press. Without a location to
         // fall back to, Esc just closes — the empty-map state would
         // be useless.
         if (selectedIdx !== null && location) setSelectedIdx(null);
         else onClose();
+      } else if (eta || e.target instanceof HTMLInputElement) {
+        return; // arrows move the text cursor, not the movement list
       } else if (e.key === 'ArrowRight' && selectedIdx !== null) {
         setSelectedIdx(i => i !== null && i < (clustersRef.current.length - 1) ? i + 1 : i);
       } else if (e.key === 'ArrowLeft' && selectedIdx !== null) {
@@ -231,7 +288,7 @@ export default function AssetDetailModal({ asset, location, onClose, initialMoti
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [onClose, selectedIdx, location]);
+  }, [onClose, selectedIdx, location, eta]);
 
   // Read-from-DB only. Motive ingestion happens in two places, both
   // outside this modal: the 5-min incremental cron, and the manual
@@ -349,6 +406,8 @@ export default function AssetDetailModal({ asset, location, onClose, initialMoti
         center, zoom: 14, mapId: MAP_ID,
         disableDefaultUI: false, clickableIcons: false,
         gestureHandling: 'greedy',
+        // Default spot is bottom-right, where the overlay card covers it.
+        cameraControlOptions: { position: google.maps.ControlPosition.RIGHT_TOP },
       });
       setMapReady(true);
     });
@@ -373,7 +432,24 @@ export default function AssetDetailModal({ asset, location, onClose, initialMoti
       if (directionsRef.current) { directionsRef.current.setMap(null); directionsRef.current = null; }
       if (polylineRef.current)   { polylineRef.current.setMap(null);   polylineRef.current   = null; }
 
-      if (selectedCluster) {
+      if (readyEta) {
+        // ETA view — already-routed result from the truck's last position
+        const { from, dest, route } = readyEta;
+        markersRef.current.push(
+          new google.maps.marker.AdvancedMarkerElement({
+            map, position: { lat: from.lat, lng: from.lng }, content: makeTruckMarker(asset.color),
+          }),
+          new google.maps.marker.AdvancedMarkerElement({
+            map, position: { lat: dest.lat, lng: dest.lng }, content: makeDotMarker('#dc2626', 'Destination'),
+          }),
+        );
+        directionsRef.current = new google.maps.DirectionsRenderer({
+          map, directions: route, suppressMarkers: true, preserveViewport: true,
+          polylineOptions: { strokeColor: asset.color, strokeOpacity: 0.85, strokeWeight: 4 },
+        });
+        // Extra bottom padding keeps the route clear of the overlay card.
+        map.fitBounds(route.routes[0].bounds, { top: 70, right: 60, bottom: 210, left: 60 });
+      } else if (selectedCluster) {
         // Route view — DirectionsService with optional cluster waypoints
         const firstWithOrigin = selectedCluster.members.find(m => m.originLat != null && m.originLon != null);
         const lastWithDest    = [...selectedCluster.members].reverse().find(m => m.destinationLat != null && m.destinationLon != null);
@@ -471,7 +547,7 @@ export default function AssetDetailModal({ asset, location, onClose, initialMoti
     })();
     return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedIdx, location, asset.color, asset.motiveVehicleId, mapReady]);
+  }, [selectedIdx, location, asset.color, asset.motiveVehicleId, mapReady, readyEta]);
 
   // Auto-scroll the right list to keep the selected card visible.
   const cardRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
@@ -554,9 +630,10 @@ export default function AssetDetailModal({ asset, location, onClose, initialMoti
             <div ref={mapContainer} className="absolute inset-0" />
 
             {/* Bottom overlay — swaps between "last seen" and movement details */}
-            <div className="absolute bottom-3 left-3 right-3 rounded-xl px-3 py-2.5 flex items-center gap-3"
+            <div className="absolute bottom-3 left-3 right-3 rounded-xl px-3 py-2.5"
               style={{ background: 'rgba(255,255,255,0.96)', backdropFilter: 'blur(6px)', border: '1px solid var(--gc-border)', boxShadow: 'var(--shadow-2)' }}>
-              {selectedCluster ? (
+              <div className="flex items-center gap-3">
+              {selectedCluster && !eta ? (
                 <>
                   {/* Movement details */}
                   <div className="flex-1 min-w-0">
@@ -628,14 +705,14 @@ export default function AssetDetailModal({ asset, location, onClose, initialMoti
                   {/* Last seen */}
                   <div className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: asset.color }} />
                   <div className="flex-1 min-w-0">
-                    {location ? (
+                    {etaOrigin ? (
                       <>
                         <div className="flex items-center gap-1">
                           <MapPin size={11} style={{ color: 'var(--gc-text-2)', flexShrink: 0 }} />
-                          <span className="text-[12px] font-semibold truncate" style={{ color: 'var(--gc-text-1)' }}>{location.description}</span>
+                          <span className="text-[12px] font-semibold truncate" style={{ color: 'var(--gc-text-1)' }}>{etaOrigin.description}</span>
                         </div>
                         <div className="text-[11px] mt-0.5" style={{ color: 'var(--gc-text-3)' }}>
-                          Last seen {fmtDateTime(location.locatedAt, calendarTimezone)}
+                          Last seen {fmtDateTime(etaOrigin.locatedAt, calendarTimezone)}
                         </div>
                       </>
                     ) : (
@@ -644,9 +721,9 @@ export default function AssetDetailModal({ asset, location, onClose, initialMoti
                       </span>
                     )}
                   </div>
-                  {location && (
+                  {etaOrigin && (
                     <a
-                      href={`https://www.google.com/maps?q=${location.lat},${location.lon}`}
+                      href={`https://www.google.com/maps?q=${etaOrigin.lat},${etaOrigin.lon}`}
                       target="_blank" rel="noopener noreferrer"
                       className="flex items-center gap-1 text-[11px] font-medium shrink-0"
                       style={{ color: 'var(--gc-blue)', textDecoration: 'none' }}
@@ -656,6 +733,16 @@ export default function AssetDetailModal({ asset, location, onClose, initialMoti
                   )}
                 </>
               )}
+              </div>
+              <div className="mt-2.5 pt-2.5" style={{ borderTop: '1px solid var(--gc-border-light)' }}>
+                <AssetEtaBar
+                  eta={eta}
+                  hasLocation={!!etaOrigin}
+                  timezone={calendarTimezone}
+                  onPick={requestEta}
+                  onClear={clearEta}
+                />
+              </div>
             </div>
           </div>
 
@@ -779,7 +866,7 @@ export default function AssetDetailModal({ asset, location, onClose, initialMoti
                         ? (sameCity ? `around ${o}` : `${o} → ${d}`)
                         : (o ?? d ?? '—');
                       const time = fmtTime(c.startTime, calendarTimezone);
-                      const selected = selectedIdx === idx;
+                      const selected = selectedIdx === idx && !eta;
                       return (
                         <button
                           key={c.id}
@@ -787,7 +874,7 @@ export default function AssetDetailModal({ asset, location, onClose, initialMoti
                             if (el) cardRefs.current.set(idx, el);
                             else    cardRefs.current.delete(idx);
                           }}
-                          onClick={() => setSelectedIdx(idx)}
+                          onClick={() => selectMovement(idx)}
                           className="relative flex items-center gap-3 pl-3.5 pr-3 py-2 rounded-lg text-left transition-colors overflow-hidden"
                           style={{
                             background: selected ? hexToRgba(asset.color, 0.14) : 'var(--gc-bg)',
