@@ -51,6 +51,7 @@ import { PeriodSelector } from '@/components/ui/PeriodSelector';
 import { StyledSelect } from '@/components/ui/StyledSelect';
 import { AssetSelect } from '@/components/calendar/AssetSelect';
 import DatePicker from '@/components/calendar/DatePicker';
+import FuelStationMap from '@/components/equipment/FuelStationMap';
 import { LOAD_ACCENT } from '@/lib/loadAccent';
 import { type Period, getPeriodRange, defaultCustomRangeISO } from '@/lib/periodRange';
 import { fetchWithRetry } from '@/lib/fetchWithRetry';
@@ -5384,6 +5385,9 @@ function FuelTabContent({
         assets={assets}
         loading={loading}
       />
+      {!loading && (
+        <FuelStationMap transactions={transactions} reports={reports} assetLabelById={assetLabelById} />
+      )}
       <OpsTable
       columns={columns}
       data={rows}
