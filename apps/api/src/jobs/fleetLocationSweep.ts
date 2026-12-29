@@ -86,6 +86,8 @@ interface MotiveVehicleRow {
       description?: string | null;
       lat?: number | null; lon?: number | null;
       located_at?: string | null;
+      /** Null while the engine is off, and on trucks that don't share it. */
+      fuel_primary_remaining_percentage?: number | null;
     } | null;
   };
 }
@@ -212,6 +214,22 @@ async function sweepTrailers(orgId: string, apiKey: string): Promise<PassResult>
   return result;
 }
 
+/** Keep each truck's last tank reading. Its own failure must never cost
+ *  a GPS fix, so it only logs. */
+async function saveTankLevels(orgId: string, vehicles: MotiveVehicleRow[], byMotiveId: Map<string, number>): Promise<void> {
+  const rows = vehicles.flatMap(({ vehicle }) => {
+    const assetId = byMotiveId.get(String(vehicle.id));
+    const loc = vehicle.current_location;
+    const pct = loc?.fuel_primary_remaining_percentage;
+    if (assetId == null || typeof pct !== "number" || !loc?.located_at) return [];
+    return [{ asset_id: assetId, org_id: orgId, fuel_pct: pct, place: loc.description ?? null, read_at: loc.located_at }];
+  });
+  if (rows.length === 0) return;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { error } = await (supabase as any).from("truck_fuel_levels").upsert(rows, { onConflict: "asset_id" });
+  if (error) console.error("[fleet-locations] tank levels failed:", error.message);
+}
+
 async function sweepVehicles(orgId: string, apiKey: string): Promise<PassResult> {
   const result = empty();
 
@@ -240,6 +258,7 @@ async function sweepVehicles(orgId: string, apiKey: string): Promise<PassResult>
     return result;
   }
   result.fetched = vehicles.length;
+  await saveTankLevels(orgId, vehicles, byMotiveId);
 
   const rows: Array<Record<string, unknown>> = [];
   for (const row of vehicles) {

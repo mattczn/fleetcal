@@ -128,6 +128,7 @@ import type {
   UpdateFacilityOutreachRequest, UpdateFacilityOutreachResponse,
   LogFacilityActivityRequest, LogFacilityActivityResponse,
   CreateFacilityContactRequest, FacilityContactInput, FacilityContactResponse,
+  ListTruckFuelLevelsResponse,
 } from '@fleetcal/types';
 
 // ── HOS duty board ─────────────────────────────────────────────────────
@@ -2113,6 +2114,10 @@ class RailwayClient {
    *  specific row. */
   autoMatchFuelTransaction(id: string) {
     return this.req<SingleRowAutoMatchResponse>('POST', `/v1/fuel-transactions/${id}/auto-match`);
+  }
+  /** Last known tank level per truck, from the ELD feed. */
+  listTruckFuelLevels() {
+    return this.req<ListTruckFuelLevelsResponse>('GET', `/v1/fuel-levels`);
   }
   /** Force a fresh auto-match pass over unmatched fuel transactions
    *  in the past 24h. Returns this org's scanned + matched counts.

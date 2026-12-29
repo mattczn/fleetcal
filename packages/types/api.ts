@@ -2090,6 +2090,17 @@ export interface AssignFuelTransactionResponse {
 // Re-export the enums for caller convenience.
 export type { FuelTransactionMatchStatus, FuelTransactionProvider };
 
+// ── Truck tank levels (GET /v1/fuel-levels) ─────────────────────────────
+export interface TruckFuelLevel {
+  assetId: number;
+  name:    string;
+  /** Null when the truck's ELD has never reported a tank level. */
+  fuelPct: number | null;
+  place:   string | null;
+  readAt:  string | null;
+}
+export interface ListTruckFuelLevelsResponse { trucks: TruckFuelLevel[] }
+
 // ── Ramp (card-spend) transactions ──────────────────────────────────────
 
 import type {

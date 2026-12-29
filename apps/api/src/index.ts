@@ -46,6 +46,7 @@ import stopsRoute from "./routes/stops.js";
 import driverRoute from "./routes/driver.js";
 import hosRoute from "./routes/hos.js";
 import fuelReportsRoute from "./routes/fuel-reports.js";
+import fuelLevelsRoute from "./routes/fuel-levels.js";
 import { fuelTxApiKey, fuelTxClerk } from "./routes/fuel-transactions.js";
 import { odoApiKey, odoClerk } from "./routes/odometer-readings.js";
 import maintenanceReportsRoute from "./routes/maintenance-reports.js";
@@ -289,6 +290,7 @@ authed.route("/stops", stopsRoute);
 // mounted from inside loadsRoute as /loads/:loadId/check-calls.
 authed.route("/check-calls", checkCallsRoute);
 authed.route("/fuel-reports", fuelReportsRoute);
+authed.route("/fuel-levels", fuelLevelsRoute);
 authed.route("/fuel-transactions", fuelTxClerk);
 authed.route("/odometer-readings", odoClerk);
 authed.route("/movements", movementsRoute);

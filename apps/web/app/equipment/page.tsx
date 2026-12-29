@@ -52,6 +52,7 @@ import { StyledSelect } from '@/components/ui/StyledSelect';
 import { AssetSelect } from '@/components/calendar/AssetSelect';
 import DatePicker from '@/components/calendar/DatePicker';
 import FuelStationMap from '@/components/equipment/FuelStationMap';
+import TruckFuelLevels from '@/components/equipment/TruckFuelLevels';
 import { LOAD_ACCENT } from '@/lib/loadAccent';
 import { type Period, getPeriodRange, defaultCustomRangeISO } from '@/lib/periodRange';
 import { fetchWithRetry } from '@/lib/fetchWithRetry';
@@ -5336,6 +5337,7 @@ function FuelTabContent({
 
   return (
     <div className="flex flex-col gap-5">
+      <TruckFuelLevels />
       {/* Period selector — right-aligned like the dashboard so the
           page title (which we don't render here, the tab strip plays
           that role) and the date range sit on opposite sides of the
