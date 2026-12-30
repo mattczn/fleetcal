@@ -130,6 +130,10 @@ export * from "./safetyPriority";
 
 export * from "./shortHaul";
 
+// ── Fuel stations as named on receipts — shared server + browser ─────────
+
+export * from "./fuelStations";
+
 // ── Asset map: trailer bindings, custody, cargo, confidence ─────────────
 
 export * from "./assetMap";

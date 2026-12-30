@@ -12,7 +12,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FuelReport, FuelTransaction } from '@fleetcal/types';
 import { loadGoogleMaps, MAP_ID } from '@/lib/googleMaps';
-import { FUEL_STATION_COORDS, parseFuelStation, type FuelStation } from '@/lib/fuelStations';
+import { FUEL_STATION_COORDS, parseFuelStation, type FuelStation } from '@fleetcal/types';
 
 const DAY_MS = 86_400_000;
 const COMPARE_DAYS = 3;

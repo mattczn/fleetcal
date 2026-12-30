@@ -20,6 +20,7 @@ import { Hono } from "hono";
 import type {
   FuelTransaction,
   FuelTransactionMatchStatus,
+  FuelTruckCheck,
   FuelTransactionProvider,
   InboundFuelEmailRequest,
   InboundFuelEmailResponse,
@@ -68,6 +69,8 @@ interface FuelTransactionRow {
   driver_id:                number | null;
   asset_id:                 number | null;
   asset_link_source:        string | null;
+  truck_check:              FuelTruckCheck | null;
+  suggested_asset_id:       number | null;
   diesel_gallons:           number | null;
   diesel_retail_price:      number | null;
   diesel_discount_price:    number | null;
@@ -93,7 +96,7 @@ interface FuelTransactionRow {
 
 const TX_COLS =
   "id,org_id,provider,provider_transaction_id,transaction_date," +
-  "driver_name,location,matched_truck,driver_id,asset_id,asset_link_source," +
+  "driver_name,location,matched_truck,driver_id,asset_id,asset_link_source,truck_check,suggested_asset_id," +
   "diesel_gallons,diesel_retail_price,diesel_discount_price,diesel_total," +
   "def_gallons,def_retail_price,def_discount_price,def_total," +
   "total_charged,total_saved,payment_last4," +
@@ -114,6 +117,8 @@ function rowToTx(r: FuelTransactionRow): FuelTransaction {
     driverId:              r.driver_id ?? undefined,
     assetId:               r.asset_id ?? undefined,
     assetLinkSource:       r.asset_link_source ?? undefined,
+    truckCheck:            r.truck_check ?? undefined,
+    suggestedAssetId:      r.suggested_asset_id ?? undefined,
     dieselGallons:         r.diesel_gallons ?? undefined,
     dieselRetailPrice:     r.diesel_retail_price ?? undefined,
     dieselDiscountPrice:   r.diesel_discount_price ?? undefined,
@@ -465,7 +470,7 @@ fuelTxClerk.get("/", async (c) => {
 // PATCH /v1/fuel-transactions/:id/match — manual link / unlink.
 //
 // Cross-truck warning (?force=true to override):
-//   When the transaction's asset_link_source is 'card' (meaning the
+//   When the transaction's asset_link_source is 'card_last4' (meaning the
 //   asset_id was set deterministically from assets.mudflap_card_last4
 //   matching the Mudflap card_last4 on the receipt), linking it to a
 //   driver report for a DIFFERENT truck would silently overwrite the
@@ -522,13 +527,13 @@ fuelTxClerk.patch("/:id/match", requireCapability("fuel.edit"), async (c) => {
   }
 
   // Card-priority guard: if the current asset_id was set by the
-  // Mudflap card matcher (asset_link_source='card'), refuse to
+  // Mudflap card matcher (asset_link_source='card_last4'), refuse to
   // overwrite with a report that points at a different truck — that's
   // almost certainly a dispatcher mistake. Pass ?force=true to override.
   if (
     !force
     && body.fuelReportId
-    && prevAssetLinkSrc === "card"
+    && prevAssetLinkSrc === "card_last4"
     && prevAssetId != null
     && mirroredAssetId != null
     && mirroredAssetId !== prevAssetId
@@ -611,6 +616,8 @@ fuelTxClerk.patch("/:id/match", requireCapability("fuel.edit"), async (c) => {
       if (force && mirroredAssetId != null && mirroredAssetId !== prevAssetId) {
         updateRow.asset_id          = mirroredAssetId;
         updateRow.asset_link_source = "manual";
+        updateRow.truck_check        = "manual";
+        updateRow.suggested_asset_id = null;
       } else {
         updateRow.asset_id          = prevAssetId;
         updateRow.asset_link_source = prevAssetLinkSrc;
@@ -766,6 +773,9 @@ fuelTxClerk.patch("/:id/assign", requireCapability("fuel.edit"), async (c) => {
       driver_id:         body.driverId,
       asset_id:          body.assetId,
       asset_link_source: body.assetId != null ? "manual" : null,
+      // A person decided, "no truck" included, so the check leaves it.
+      truck_check:        "manual",
+      suggested_asset_id: null,
     } as any) // eslint-disable-line @typescript-eslint/no-explicit-any
     .eq("id", id).eq("org_id", orgId)
     .select(TX_COLS)
@@ -786,6 +796,8 @@ fuelTxClerk.patch("/:id/assign", requireCapability("fuel.edit"), async (c) => {
         driver_id:         body.driverId,
         asset_id:          body.assetId,
         asset_link_source: body.assetId != null ? "manual" : null,
+        truck_check:        "manual",
+        suggested_asset_id: null,
       } as any) // eslint-disable-line @typescript-eslint/no-explicit-any
       .eq("org_id", orgId)
       .ilike("driver_name", normalized)   // case-insensitive exact match

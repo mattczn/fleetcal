@@ -53,6 +53,7 @@ import { AssetSelect } from '@/components/calendar/AssetSelect';
 import DatePicker from '@/components/calendar/DatePicker';
 import FuelStationMap from '@/components/equipment/FuelStationMap';
 import TruckFuelLevels from '@/components/equipment/TruckFuelLevels';
+import FuelTruckReview from '@/components/equipment/FuelTruckReview';
 import { LOAD_ACCENT } from '@/lib/loadAccent';
 import { type Period, getPeriodRange, defaultCustomRangeISO } from '@/lib/periodRange';
 import { fetchWithRetry } from '@/lib/fetchWithRetry';
@@ -5381,6 +5382,7 @@ function FuelTabContent({
           </button>
         </div>
       )}
+      <FuelTruckReview transactions={transactions} assetLabelById={assetLabelById} onDecided={() => void reload()} />
       <FuelKpiBar
         transactions={transactions}
         reports={reports}
@@ -7409,7 +7411,7 @@ function FuelDetail({
                 the Mudflap card match, not by a fuzzy heuristic. Tells
                 dispatchers it's safe to trust before they manually
                 re-link, and matches the card_truck_mismatch dialog. */}
-            {t?.assetLinkSource === 'card' && (
+            {t?.assetLinkSource === 'card_last4' && (
               <span
                 className="inline-flex items-center gap-1 text-[9.5px] font-bold uppercase tracking-wider rounded"
                 style={{
@@ -7421,6 +7423,12 @@ function FuelDetail({
               >
                 via card
               </span>
+            )}
+            {t?.assetId != null && (t.truckCheck === 'confirmed' || t.truckCheck === 'found') && (
+              <span className="text-[11px]" style={{ color: 'var(--gc-text-3)' }}>GPS and tank level agree</span>
+            )}
+            {t?.assetId != null && t.truckCheck === 'unchecked' && (
+              <span className="text-[11px]" style={{ color: 'var(--gc-text-3)' }}>Truck not checked</span>
             )}
           </div>
           {t ? (

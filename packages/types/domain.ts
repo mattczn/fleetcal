@@ -1906,6 +1906,10 @@ export const FUEL_TRANSACTION_MATCH_STATUSES: readonly FuelTransactionMatchStatu
   'unmatched', 'auto_matched', 'manual_matched', 'no_match_needed',
 ];
 
+/** GPS and tank check of which truck a purchase went into. `conflict` and
+ *  `suggested` wait for a person; `manual` means a person has decided. */
+export type FuelTruckCheck = 'confirmed' | 'unchecked' | 'conflict' | 'found' | 'suggested' | 'manual';
+
 export interface FuelTransaction {
   id:                     string;
   orgId:                  string;
@@ -1929,12 +1933,15 @@ export interface FuelTransaction {
    *  resolves to assets.unit, or manually via PATCH /:id/assign. */
   assetId?:               number;
   /** How we know the asset_id. Set by the Mudflap sync to one of
-   *  card / vehicle_number / vehicle_number_token / vin / license_plate
+   *  card_last4 / vehicle_number / vehicle_number_token / vin / license_plate
    *  depending on which matcher fired; set to 'report' when mirrored
    *  from a linked fuel_report; set to 'manual' on explicit dispatcher
    *  assignment. Drives the via-card pill and the cross-truck warning
    *  when re-linking. Null on rows from before the column existed. */
   assetLinkSource?:       string;
+  truckCheck?:            FuelTruckCheck;
+  /** The truck GPS and tank level point to, when it needs a decision. */
+  suggestedAssetId?:      number;
 
   // Diesel
   dieselGallons?:         number;

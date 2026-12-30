@@ -91,6 +91,7 @@ import { runAiUsageSweep } from "./jobs/aiUsageSweep.js";
 import { trackCronRun } from "./lib/cronRun.js";
 import { runFuelAutoMatchSweep } from "./jobs/fuelAutoMatchSweep.js";
 import { runMudflapSyncSweep } from "./jobs/mudflapSyncSweep.js";
+import { runFuelTruckCheck } from "./jobs/fuelTruckCheck.js";
 import { runFleetLocationSweep, type FleetLocationOrgResult, type PassResult } from "./jobs/fleetLocationSweep.js";
 import { runRampSyncSweep } from "./jobs/rampSyncSweep.js";
 import { runMovementLinkSweep } from "./jobs/movementLinkSweep.js";
@@ -628,6 +629,25 @@ async function fireMudflapSync(label: string): Promise<void> {
 }
 setTimeout(() => void fireMudflapSync("startup pass"), MUDFLAP_SYNC_STARTUP_DELAY).unref();
 setInterval(() => void fireMudflapSync("tick"), MUDFLAP_SYNC_INTERVAL_MS).unref();
+
+// ── Fuel truck check ──────────────────────────────────────────────────
+//
+// Checks each recent purchase's truck against GPS and tank level. No-ops
+// unless the org has fuel_settings.truckCheck on. Same single-replica
+// caveat as the others; a double run writes the same answers.
+
+const FUEL_TRUCK_CHECK_INTERVAL_MS   = 3 * 60 * 60 * 1000;
+const FUEL_TRUCK_CHECK_STARTUP_DELAY = 10 * 60 * 1000;
+
+async function fireFuelTruckCheck(): Promise<void> {
+  try {
+    await trackCronRun("fuel-truck-check", async () => ({ meta: { orgs: await runFuelTruckCheck() } }));
+  } catch (err) {
+    console.error("[fuel-truck-check] failed:", err);
+  }
+}
+setTimeout(() => void fireFuelTruckCheck(), FUEL_TRUCK_CHECK_STARTUP_DELAY).unref();
+setInterval(() => void fireFuelTruckCheck(), FUEL_TRUCK_CHECK_INTERVAL_MS).unref();
 
 // ── Ramp sync ─────────────────────────────────────────────────────────
 //
